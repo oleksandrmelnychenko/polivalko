@@ -1,0 +1,15 @@
+**/bin
+**/obj
+**/node_modules
+**/.next
+**/.env*
+**/.vercel
+.git
+.local
+**/*.key
+**/*.pfx
+tests
+docs
+assets
+.claude
+.hallmark

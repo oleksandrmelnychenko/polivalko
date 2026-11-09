@@ -1,0 +1,12 @@
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY global.json Directory.*.props ./
+COPY src/ src/
+RUN dotnet publish src/PoliValko.Worker -c Release -o /out
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /srv/worker
+COPY --from=build /out .
+COPY deploy/vercel/backend.sh /srv/launch/backend.sh
+ENV DOTNET_EnableDiagnostics=0
+USER $APP_UID
+CMD ["sh","/srv/launch/backend.sh","PoliValko.Worker.dll"]

@@ -11,6 +11,11 @@ public static class MediaEndpointExtensions
     public static WebApplication UseMediaFiles(this WebApplication app)
     {
         var settings = app.Services.GetRequiredService<IOptions<MediaOptions>>().Value;
+        if (settings.StoreInDatabase)
+        {
+            app.MapGet(settings.PublicPath.TrimEnd('/') + "/{**name}", DatabaseMediaStorage.ReadAsync);
+            return app;
+        }
         var root = LocalMediaStorage.RootPath(settings, app.Environment);
         Directory.CreateDirectory(root);
         app.UseStaticFiles(new StaticFileOptions

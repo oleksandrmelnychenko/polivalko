@@ -2,6 +2,8 @@ namespace PoliValko.Infrastructure.Media;
 
 public sealed class MediaOptions
 {
+    public bool StoreInDatabase { get; set; }
+
     public string Root { get; set; } = "media";
 
     public string PublicPath { get; set; } = "/api/media";

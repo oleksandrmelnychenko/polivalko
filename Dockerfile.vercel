@@ -1,0 +1,32 @@
+FROM node:24-bookworm-slim AS frontend
+WORKDIR /web
+COPY web/package*.json ./
+COPY web/packages/shared/package.json packages/shared/
+COPY web/apps/shop/package.json apps/shop/
+COPY web/apps/console/package.json apps/console/
+RUN npm ci --no-audit --no-fund
+COPY web/ .
+ARG SITE_URL=https://www.poli-valko.com
+ENV SITE_URL=$SITE_URL NEXT_TELEMETRY_DISABLED=1 API_INTERNAL_URL=http://127.0.0.1:5080
+RUN npm run build -w shop && npm run build -w console
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
+WORKDIR /src
+COPY global.json Directory.*.props ./
+COPY src/ src/
+RUN dotnet publish src/PoliValko.Api -c Release -p:OpenApiGenerateDocuments=false -o /out
+
+FROM caddy:2 AS proxy
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
+COPY --from=proxy /usr/bin/caddy /usr/local/bin/caddy
+COPY --from=frontend /web/apps/console/out /srv/console
+COPY --from=frontend /web/apps/shop/.next/standalone /srv/shop
+COPY --from=frontend /web/apps/shop/.next/static /srv/shop/apps/shop/.next/static
+COPY --from=frontend /web/apps/shop/public /srv/shop/apps/shop/public
+COPY --from=backend /out /srv/api
+COPY deploy/vercel /srv/launch
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 DOTNET_EnableDiagnostics=0
+USER $APP_UID
+EXPOSE 8080
+CMD ["node","/srv/launch/start.cjs"]

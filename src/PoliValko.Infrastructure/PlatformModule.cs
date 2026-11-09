@@ -39,7 +39,10 @@ public static class PlatformModule
         services.AddHttpContextAccessor();
         services.AddScoped<ISyncJournal, SyncJournal>();
         services.AddScoped<IAuditLog, EfAuditLog>();
-        services.AddSingleton<IMediaStorage, LocalMediaStorage>();
+        services.AddScoped<IMediaStorage>(provider =>
+            provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<MediaOptions>>().Value.StoreInDatabase
+                ? ActivatorUtilities.CreateInstance<DatabaseMediaStorage>(provider)
+                : ActivatorUtilities.CreateInstance<LocalMediaStorage>(provider));
         services.AddSingleton<IRichTextSanitizer, RichTextSanitizer>();
         services.AddSingleton<SettingsCache>();
         services.AddScoped<ISettingsStore, SettingsStore>();
