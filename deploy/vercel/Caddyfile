@@ -6,6 +6,12 @@
   client_ip_headers X-Vercel-Forwarded-For X-Forwarded-For
  }
 }
+(api_proxy) {
+ reverse_proxy 127.0.0.1:5080 {
+  header_up X-Forwarded-For {client_ip}
+  header_up X-Forwarded-Proto https
+ }
+}
 :{$PORT:8080} {
  header X-Content-Type-Options nosniff
  header Referrer-Policy strict-origin-when-cross-origin
@@ -16,7 +22,7 @@
    respond @outside 403
    header X-Robots-Tag "noindex, nofollow"
    handle /api/* {
-    reverse_proxy 127.0.0.1:5080
+    import api_proxy
    }
    handle {
     root * /srv/console
@@ -30,11 +36,11 @@
    respond /internal/* 404
    respond /api/v1/console/* 404
    handle /api/* {
-    reverse_proxy 127.0.0.1:5080
+    import api_proxy
    }
    handle /health/* {
     header Cache-Control no-store
-    reverse_proxy 127.0.0.1:5080
+    import api_proxy
    }
    handle {
     reverse_proxy 127.0.0.1:3000

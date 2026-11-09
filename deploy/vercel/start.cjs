@@ -20,6 +20,7 @@ process.on("SIGINT", () => stop(0));
 const shared = { PATH: process.env.PATH, HOME: "/tmp", NODE_ENV: "production", SITE_URL: process.env.SITE_URL };
 start("sh", ["/srv/launch/backend.sh", "PoliValko.Api.dll"], "/srv/api", {
   ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:5080",
+  ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true",
   Web__RevalidateUrl: "http://127.0.0.1:3000/internal/revalidate",
 });
 start("node", ["server.js"], "/srv/shop/apps/shop", {
