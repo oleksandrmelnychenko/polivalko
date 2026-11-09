@@ -1,0 +1,39 @@
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using PoliValko.Customers.Contracts;
+using PoliValko.Customers.Domain;
+using PoliValko.Infrastructure.Persistence;
+
+namespace PoliValko.Customers.Features.Auth;
+
+internal static class CustomerSessionValidator
+{
+    public static async Task ValidateAsync(CookieValidatePrincipalContext context)
+    {
+        var services = context.HttpContext.RequestServices;
+        var id = context.Principal.CustomerId();
+        var stamp = context.Principal?.FindFirst(CustomerClaims.SecurityStamp)?.Value;
+        var customer = id is null
+            ? null
+            : await services.GetRequiredService<PoliValkoDbContext>().Set<Customer>()
+                .AsNoTracking()
+                .Where(c => c.Id == id)
+                .Select(c => new { c.Id, c.Email, c.Name, c.SecurityStamp, c.BlockedAt })
+                .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+        if (customer is null || customer.SecurityStamp != stamp || customer.BlockedAt is not null)
+        {
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync(context.Scheme.Name);
+            return;
+        }
+
+        if (context.Principal?.Identity?.Name != customer.Name)
+        {
+            context.ReplacePrincipal(CustomerSession.CreatePrincipal(customer.Id, customer.Email, customer.Name, customer.SecurityStamp));
+            context.ShouldRenew = true;
+        }
+    }
+}

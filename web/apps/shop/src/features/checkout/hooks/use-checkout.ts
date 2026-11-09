@@ -1,0 +1,164 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
+import { track } from "@/features/analytics";
+import { useCart, useCartQuote } from "@/features/cart";
+import type { CustomerAddress } from "@/features/customer";
+import { checkoutCart } from "@/features/cart";
+import type { Problem } from "@polivalko/shared/api/problem";
+import { orderRequest } from "../lib/order-request";
+import type { CourierPrefill, Errors, Notice } from "../lib/types";
+import { useCheckoutAccount } from "./use-checkout-account";
+import { useDeliveryPoint } from "./use-delivery-point";
+
+export function useCheckout(formRef: RefObject<HTMLFormElement | null>) {
+  const router = useRouter();
+  const cartState = useCart();
+  const { lines, setQuantity, remove } = cartState;
+  const { items, quote, failed: quoteError, refresh: refreshQuote } = useCartQuote();
+  const [chosenDelivery, setDelivery] = useState("nova_poshta");
+  const [payment, setPayment] = useState("");
+  const point = useDeliveryPoint();
+  const [courier, setCourier] = useState<CourierPrefill>({ key: 0, values: null });
+  const [errors, setErrors] = useState<Errors>({});
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [sending, setSending] = useState(false);
+  const submitting = useRef(false);
+  const focusInvalid = useRef(false);
+  const recoveredOrder = cartState.ready && lines.length === 0 ? cartState.cart?.lastOrder : null;
+  useEffect(() => {
+    if (recoveredOrder) router.replace(`/order/${recoveredOrder.number}?token=${encodeURIComponent(recoveredOrder.accessToken)}`);
+  }, [recoveredOrder, router]);
+
+  function applyAddress(address: CustomerAddress) {
+    setDelivery(address.method);
+    setCourier((c) => ({ key: c.key + 1, values: address.address }));
+    void point.applyPoint(address);
+  }
+
+  const account = useCheckoutAccount(formRef, lines.length > 0, applyAddress);
+
+  useEffect(() => {
+    if (!focusInvalid.current) return;
+    focusInvalid.current = false;
+    formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  }, [errors, formRef]);
+
+  const checkoutTracked = useRef(false);
+  useEffect(() => {
+    if (!quote || checkoutTracked.current) return;
+    checkoutTracked.current = true;
+    track("begin_checkout", {
+      currency: "UAH",
+      value: Number(quote.total.value),
+      items: quote.items.map((i) => ({ item_id: i.sku, item_name: i.name, price: Number(i.unitPrice.value), quantity: i.quantity })),
+    });
+  }, [quote]);
+
+  const deliveryMethods = quote?.deliveryMethods ?? [];
+  const deliveryOption = deliveryMethods.find((d) => d.code === chosenDelivery) ?? deliveryMethods[0];
+  const delivery = deliveryOption?.code ?? chosenDelivery;
+  const paymentOptions = deliveryOption?.paymentMethods ?? [];
+  const effectivePayment = paymentOptions.some((p) => p.code === payment) ? payment : (paymentOptions[0]?.code ?? "");
+
+  const blocking = quote?.items.some((i) => i.issue) ?? false;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!quote || submitting.current || !cartState.ready || cartState.saving) return;
+    if (blocking) {
+      setNotice({ kind: "error", title: "Частини товарів не вистачає", text: "Змініть кількість або приберіть позиції, позначені в замовленні." });
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    submitting.current = true;
+    setSending(true);
+    setNotice(null);
+
+    try {
+      const serverCart = await cartState.settled();
+      const request = orderRequest(form, {
+        items,
+        quote,
+        delivery,
+        settlement: point.settlement,
+        warehouseRef: point.warehouseRef,
+        payment: effectivePayment,
+      });
+      const { data, error, response } = await checkoutCart(serverCart, request);
+
+      if (data) {
+        await account.saveAfterOrder(form, request.delivery);
+        await cartState.refresh();
+        router.push(`/order/${data.number}?token=${encodeURIComponent(data.accessToken)}`);
+        return;
+      }
+
+      const problem = (error ?? {}) as Problem;
+      if (response.status === 400 && problem.errors) {
+        const fieldErrors = Object.fromEntries(Object.entries(problem.errors).map(([k, v]) => [k, v[0]]));
+        focusInvalid.current = true;
+        setErrors(fieldErrors);
+        setNotice({ kind: "error", title: "Замовлення не оформлено. Виправте поля:", items: [...new Set(Object.values(fieldErrors))] });
+        if (fieldErrors["delivery.method"] || fieldErrors["payment.method"]) await refreshQuote();
+      } else if (problem.code === "checkout.price_changed") {
+        await refreshQuote();
+        setNotice({ kind: "info", title: "Ціни змінилися", text: "Ми оновили суму. Перевірте її й підтвердіть замовлення ще раз." });
+      } else if (problem.code === "checkout.insufficient_stock") {
+        await refreshQuote();
+        setNotice({ kind: "error", title: "Частини товарів не вистачає", text: "Змініть кількість або приберіть позиції, позначені нижче." });
+      } else if (response.status === 429) {
+        setNotice({ kind: "error", title: "Забагато замовлень за короткий час", text: "Спробуйте за кілька хвилин або зателефонуйте нам." });
+      } else if (problem.code === "cart.changed") {
+        await cartState.refresh();
+        setNotice({ kind: "error", title: "Кошик змінився", text: "Перевірте склад і суму замовлення ще раз." });
+      } else {
+        setNotice({ kind: "error", title: problem.title ?? "Не вдалося оформити замовлення", text: problem.detail });
+      }
+    } catch {
+      await cartState.refresh();
+      setNotice({ kind: "error", title: "Перевіряємо оформлення", text: "Якщо з’єднання не відновилося, оновіть сторінку. Сервер збереже результат і не створить дубль." });
+    } finally {
+      submitting.current = false;
+      setSending(false);
+    }
+  }
+
+  return {
+    ready: cartState.ready,
+    cartError: cartState.error,
+    recovering: !!recoveredOrder,
+    lines,
+    setQuantity,
+    remove,
+    quote,
+    quoteError,
+    delivery,
+    deliveryOption,
+    setDelivery: (code: string) => {
+      setDelivery(code);
+      account.release();
+    },
+    paymentOptions,
+    effectivePayment,
+    setPayment,
+    settlement: point.settlement,
+    chooseSettlement: (next: Parameters<typeof point.chooseSettlement>[0]) => {
+      account.release();
+      return point.chooseSettlement(next);
+    },
+    warehouses: point.warehouses,
+    warehouseRef: point.warehouseRef,
+    setWarehouseRef: (ref: string) => {
+      point.setWarehouseRef(ref);
+      account.release();
+    },
+    courier,
+    account,
+    errors,
+    notice,
+    sending: sending || cartState.saving || !cartState.ready,
+    onSubmit,
+  };
+}

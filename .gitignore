@@ -1,0 +1,44 @@
+# .NET
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment
+.env
+.env.local
+*.local.json
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Hallmark: скриншоти рендер-перевірки (журнал і preflight лишаються)
+.hallmark/shots/
+
+# Local wrapping keys must never enter source control or build contexts
+.local/
+**/*.key
+**/*.pfx
+**/*.pem
+**/*.p12
+.env.*
+!.env.example
+
+# Local QA data and generated artifacts (automated test source stays versioned)
+/docs/qa/
+/src/PoliValko.Api/media/
+playwright-report/
+test-results/
+coverage/
+*.log

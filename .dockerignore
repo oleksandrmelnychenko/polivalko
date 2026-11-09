@@ -1,0 +1,19 @@
+**/bin
+**/obj
+**/node_modules
+**/.next
+web/
+tests/
+docs/
+openapi/
+.git
+.vs
+.vscode
+.idea
+**/*.user
+.env*
+
+# Local wrapping keys must never enter source control or build contexts
+.local/
+**/*.key
+**/*.pfx

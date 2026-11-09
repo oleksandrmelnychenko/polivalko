@@ -1,0 +1,51 @@
+name: polivalko-staging
+
+x-staging-env: &staging-env
+  Site__PublicUrl: ${SITE_URL:-http://localhost:8081}
+  Payments__Provider: ${STAGING_PAYMENTS_PROVIDER:-Sandbox}
+  Fiscal__Provider: ${STAGING_FISCAL_PROVIDER:-Stub}
+
+services:
+  postgres:
+    ports: !override
+      - "${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PORT:-5433}:5432"
+
+  migrate:
+    image: polivalko-staging-migrate:${APP_VERSION:-latest}
+
+  api:
+    image: polivalko-staging-api:${APP_VERSION:-latest}
+    environment:
+      <<: *staging-env
+      ASPNETCORE_ENVIRONMENT: Staging
+      Database__SeedDemoData: ${SEED_DEMO_DATA:-false}
+
+  worker:
+    image: polivalko-staging-worker:${APP_VERSION:-latest}
+    environment:
+      <<: *staging-env
+      DOTNET_ENVIRONMENT: Staging
+
+  web:
+    image: polivalko-staging-web:${APP_VERSION:-latest}
+    build:
+      args:
+        SITE_URL: ${SITE_URL:-http://localhost:8081}
+        NEXT_PUBLIC_GA_MEASUREMENT_ID: ""
+        NEXT_PUBLIC_GSC_VERIFICATION: ""
+    environment:
+      SITE_URL: ${SITE_URL:-http://localhost:8081}
+
+  console:
+    image: polivalko-staging-console:${APP_VERSION:-latest}
+    build:
+      args:
+        SITE_URL: ${SITE_URL:-http://localhost:8081}
+
+  caddy:
+    environment:
+      SITE_ADDRESS: ":8080"
+      CONSOLE_ADDRESS: "http://console.localhost:8080"
+      SEARCH_INDEXING: noindex
+    ports: !override
+      - "${HTTP_BIND:-127.0.0.1}:${HTTP_PORT:-8081}:8080"
