@@ -3,12 +3,6 @@
   "regions": [
     "fra1"
   ],
-  "crons": [
-    {
-      "path": "/?warm=storefront",
-      "schedule": "*/4 * * * *"
-    }
-  ],
   "services": {
     "store": {
       "root": ".",
@@ -20,6 +14,9 @@
     "worker": {
       "root": ".",
       "entrypoint": "Dockerfile.worker",
+      "bindings": [
+        { "type": "service", "service": "store", "format": "url", "env": "STOREFRONT_SERVICE_URL" }
+      ],
       "instances": {
         "fra1": 1
       },
