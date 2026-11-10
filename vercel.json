@@ -3,6 +3,12 @@
   "regions": [
     "fra1"
   ],
+  "crons": [
+    {
+      "path": "/?warm=storefront",
+      "schedule": "*/4 * * * *"
+    }
+  ],
   "services": {
     "store": {
       "root": ".",
