@@ -42,6 +42,32 @@
     header Cache-Control no-store
     import api_proxy
    }
+   # The storefront fetches the customer's account and cart separately in the browser.
+   @home_document {
+    host www.poli-valko.com
+    method GET HEAD
+    vars {uri} /
+    header !RSC
+    header !Next-Router-State-Tree
+    header !Next-Router-Prefetch
+    header !Next-Router-Segment-Prefetch
+   }
+   handle @home_document {
+    header {
+     Vercel-CDN-Cache-Control "public, s-maxage=60, stale-while-revalidate=3600"
+     match {
+      status 200
+      header Content-Type text/html*
+      header !Set-Cookie
+     }
+    }
+    reverse_proxy 127.0.0.1:3000 {
+     # Generate one public document, independent of cookies or request headers.
+     header_up -*
+     header_up Host www.poli-valko.com
+     header_up Accept text/html
+    }
+   }
    handle {
     reverse_proxy 127.0.0.1:3000
    }
