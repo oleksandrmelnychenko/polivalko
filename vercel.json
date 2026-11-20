@@ -23,7 +23,8 @@
       "root": ".",
       "entrypoint": "Dockerfile.worker",
       "bindings": [
-        { "type": "service", "service": "store", "format": "url", "env": "STOREFRONT_SERVICE_URL" }
+        { "type": "service", "service": "store", "format": "url", "env": "STOREFRONT_SERVICE_URL" },
+        { "type": "service", "service": "business-analytics", "format": "url", "env": "BUSINESS_ANALYTICS_URL" }
       ],
       "instances": {
         "fra1": 1

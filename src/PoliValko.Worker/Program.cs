@@ -15,4 +15,14 @@ if (Uri.TryCreate(builder.Configuration["STOREFRONT_SERVICE_URL"], UriKind.Absol
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
     builder.Services.AddHostedService<StorefrontWarmup>();
 }
+if (Uri.TryCreate(builder.Configuration["BUSINESS_ANALYTICS_URL"], UriKind.Absolute, out var analytics))
+{
+    builder.Services.AddHttpClient("business-analytics", client =>
+    {
+        client.BaseAddress = analytics;
+        client.Timeout = TimeSpan.FromSeconds(120);
+    }).RemoveAllLoggers().ConfigurePrimaryHttpMessageHandler(() =>
+        new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    builder.Services.AddHostedService<AnnualInvoiceCheck>();
+}
 await builder.Build().RunAsync();
