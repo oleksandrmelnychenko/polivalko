@@ -26,6 +26,7 @@ start("sh", ["/srv/launch/backend.sh", "PoliValko.Api.dll"], "/srv/api", {
   ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:5080",
   ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true",
   ProductAnalytics__BaseUrl: "http://127.0.0.1:5081",
+  BusinessAnalytics__BaseUrl: process.env.BUSINESS_ANALYTICS_URL,
   Web__RevalidateUrl: "http://127.0.0.1:3000/internal/revalidate",
 });
 start("node", ["server.js"], "/srv/shop/apps/shop", {

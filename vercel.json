@@ -7,6 +7,14 @@
     "store": {
       "root": ".",
       "runtime": "container",
+      "entrypoint": "Dockerfile.vercel",
+      "bindings": [
+        { "type": "service", "service": "business-analytics", "format": "url", "env": "BUSINESS_ANALYTICS_URL" }
+      ]
+    },
+    "business-analytics": {
+      "root": "services/business-analytics",
+      "runtime": "container",
       "entrypoint": "Dockerfile.vercel"
     }
   },
