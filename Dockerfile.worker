@@ -1,9 +1,9 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
 WORKDIR /src
 COPY global.json Directory.*.props ./
 COPY src/ src/
 RUN dotnet publish src/PoliValko.Worker -c Release -o /out
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
 WORKDIR /srv/worker
 COPY --from=build /out .
 COPY deploy/vercel/backend.sh /srv/launch/backend.sh

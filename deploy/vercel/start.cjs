@@ -18,9 +18,14 @@ process.on("SIGTERM", () => stop(0));
 process.on("SIGINT", () => stop(0));
 
 const shared = { PATH: process.env.PATH, HOME: "/tmp", NODE_ENV: "production", SITE_URL: process.env.SITE_URL };
+start("/opt/analytics/bin/gunicorn", [
+  "--bind", "127.0.0.1:5081", "--workers", "2", "--timeout", "60", "--no-control-socket",
+  "product_analytics.app:app",
+], "/srv/analytics", { PATH: process.env.PATH, HOME: "/tmp", PYTHONDONTWRITEBYTECODE: "1" });
 start("sh", ["/srv/launch/backend.sh", "PoliValko.Api.dll"], "/srv/api", {
   ...process.env, ASPNETCORE_URLS: "http://127.0.0.1:5080",
   ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true",
+  ProductAnalytics__BaseUrl: "http://127.0.0.1:5081",
   Web__RevalidateUrl: "http://127.0.0.1:3000/internal/revalidate",
 });
 start("node", ["server.js"], "/srv/shop/apps/shop", {
@@ -32,6 +37,7 @@ async function waitForServices() {
     try {
       const checks = await Promise.all([
         fetch("http://127.0.0.1:5080/health/live", { signal: AbortSignal.timeout(1000) }),
+        fetch("http://127.0.0.1:5081/health/live", { signal: AbortSignal.timeout(1000) }),
         fetch("http://127.0.0.1:3000/robots.txt", { signal: AbortSignal.timeout(1000) }),
       ]);
       if (checks.every(response => response.ok)) return;

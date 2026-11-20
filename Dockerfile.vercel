@@ -10,14 +10,20 @@ ARG SITE_URL=https://www.poli-valko.com
 ENV SITE_URL=$SITE_URL NEXT_TELEMETRY_DISABLED=1 API_INTERNAL_URL=http://127.0.0.1:5080
 RUN npm run build -w shop && npm run build -w console
 
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS backend
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100 AS backend
 WORKDIR /src
 COPY global.json Directory.*.props ./
 COPY src/ src/
 RUN dotnet publish src/PoliValko.Api -c Release -p:OpenApiGenerateDocuments=false -o /out
 
 FROM caddy:2 AS proxy
-FROM mcr.microsoft.com/dotnet/aspnet:10.0
+FROM mcr.microsoft.com/dotnet/aspnet:11.0
+COPY services/product-analytics/requirements.txt /tmp/analytics-requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv \
+    && python3 -m venv /opt/analytics \
+    && /opt/analytics/bin/pip install --no-cache-dir -r /tmp/analytics-requirements.txt \
+    && rm -rf /var/lib/apt/lists/*
+COPY services/product-analytics/product_analytics /srv/analytics/product_analytics
 COPY --from=frontend /usr/local/bin/node /usr/local/bin/node
 COPY --from=proxy /usr/bin/caddy /usr/local/bin/caddy
 COPY --from=frontend /web/apps/console/out /srv/console
