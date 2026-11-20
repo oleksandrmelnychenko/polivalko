@@ -11,6 +11,8 @@ import { useReportDirty } from '@/shared/lib/useReportDirty'
 import { getAttributeNames, saveCategory, type ConsoleCategory } from '../api/catalogApi'
 import type { AttributeDefinition } from '../api/dictionariesApi'
 import { descendantIds, MAX_CATEGORY_FILTERS, orderCategories } from '../lib/categoryTree'
+import { categoryIcon } from '../lib/categoryIcons'
+import { CategoryGlyph } from './CategoryMark'
 import { ImageUploadField } from './ImageUploadField'
 
 type CategoryFormProps = {
@@ -191,10 +193,11 @@ export function CategoryForm({ formId, category, focusFilters, all, attributes, 
           onChange={(event) => set('navkoloRef', event.currentTarget.value)}
         />
         <ImageUploadField
-          label="Фото плитки"
+          label="Зображення категорії"
+          fallback={<CategoryGlyph icon={categoryIcon(fields.name, Boolean(fields.parentId) || !isTop)} size={26} />}
           value={fields.imageUrl}
           alt={fields.name}
-          description="Показується на головній і в меню каталогу. JPEG, PNG або WebP."
+          description="Ваше зображення замінить іконку в дереві й з’явиться на плитці вітрини. JPEG, PNG або WebP."
           error={errors.imageUrl || undefined}
           onChange={(url) => set('imageUrl', url)}
         />
