@@ -329,6 +329,9 @@ export function BusinessAnalyticsPage() {
               </div>
               {tab === 'overview' && r && (
                 <>
+                  {/* The previous figures stay on screen while a new selection loads; say that they are being replaced. */}
+                  {report.isFetching && <section className="pa-card ba-report-feedback">
+                    <div role="status"><Loader size={16} />Оновлюємо показники за новим вибором…</div></section>}
                   <div className="ba-kpis ba-overview-metrics">
                     {kpiDefinitions.map(({ key, title: label, icon }) => {
                       const value = r.summary[key]
@@ -344,7 +347,7 @@ export function BusinessAnalyticsPage() {
                   </div>
                   <AnalyticsCard
                     title={<MetricLabel icon={IconChartLine}>Оборот і прибуток за місяцями</MetricLabel>}
-                    description="Зелений стовпчик показує вибраний період, сірий — ті самі дати попереднього року. Суми у гривнях."
+                    description="Зелений стовпчик показує вибраний період, сірий — ті самі дати попереднього року. Суми у гривнях. Прибуток пораховано лише за рядками з відомою собівартістю; яку частку суми вони становлять у кожному місяці, видно в таблиці."
                   >
                     <SegmentedControl
                       aria-label="Показник графіка"
@@ -366,7 +369,7 @@ export function BusinessAnalyticsPage() {
                         previous: m.previous?.[metric] ?? null,
                       }))}
                     />
-                    <Grid headings={['Місяць', 'Оборот, грн', 'Рік тому, грн', 'Зміна, грн', 'Валовий прибуток, грн']}>
+                    <Grid headings={['Місяць', 'Оборот, грн', 'Рік тому, грн', 'Зміна, грн', 'Валовий прибуток за відомою собівартістю, грн', 'Собівартість відома, % суми']}>
                       {r.months.map((m) => (
                         <tr key={m.month}>
                           <td>{m.month}</td>
@@ -374,6 +377,7 @@ export function BusinessAnalyticsPage() {
                           <td>{fmt(m.previous?.net)}</td>
                           <td>{fmt(m.current && m.previous ? m.current.net - m.previous.net : null)}</td>
                           <td>{fmt(m.current?.profit)}</td>
+                          <td>{fmt(m.current?.coverage == null ? null : m.current.coverage * 100)}</td>
                         </tr>
                       ))}
                     </Grid>
@@ -404,7 +408,7 @@ export function BusinessAnalyticsPage() {
                         <tr key={x.year + x.store}>
                           <td>{x.year}</td>
                           <td>{label('store', x.store)}</td>
-                          <td>{x.months} / 12</td>
+                          <td>{x.months} / {x.expected ?? 12}</td>
                           <td>{x.documents}</td>
                           <td>{x.mismatches}</td>
                           <td>{fmt(x.net)}</td>
