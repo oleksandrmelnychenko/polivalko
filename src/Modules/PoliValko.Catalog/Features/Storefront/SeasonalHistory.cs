@@ -5,7 +5,10 @@ using PoliValko.Infrastructure.Persistence;
 namespace PoliValko.Catalog.Features.Storefront;
 
 /// <summary>What three years of receipts say about each product, and the sums its category can fall back on.</summary>
-internal sealed record SeasonHistory(Guid[] ProductIds, int[] Verdicts,
+/// <param name="Demand">
+/// Purchases in the weeks looked at: last year's count three times, the year before twice, the one before that once.
+/// </param>
+internal sealed record SeasonHistory(Guid[] ProductIds, int[] Verdicts, long[] Demand,
     IReadOnlyDictionary<Guid, (decimal Observed, decimal Expected)> ByCategory)
 {
     public const int Undecided = -1;
@@ -20,8 +23,10 @@ internal static class SeasonalHistory
     /// <param name="anchor">The day asked about: today on the storefront, the 15th of a month in a preview.</param>
     public static Task<SeasonHistory> LoadAsync(PoliValkoDbContext db, IMemoryCache cache, DateOnly today, DateOnly anchor,
         CancellationToken ct) =>
-        // Receipts arrive with an import, a few times a day at most.
-        CachedLoad.GetAsync(cache, ("storefront-season-history", today, anchor), Reading, TimeSpan.FromMinutes(30),
+        // Every listing of the shop needs this, and reading three years of receipts takes about half a second on the
+        // live database. For today the receipts end with yesterday and the key names the day, so the answer changes
+        // only when receipts of past days are imported, a few times a day at most: it is kept for hours.
+        CachedLoad.GetAsync(cache, ("storefront-season-history", today, anchor), Reading, TimeSpan.FromHours(6),
             async () => (await ReadAsync(db, today, anchor, ct), true), ct);
 
     private static async Task<SeasonHistory> ReadAsync(PoliValkoDbContext db, DateOnly today, DateOnly anchor, CancellationToken ct)
@@ -82,6 +87,8 @@ internal static class SeasonalHistory
             var sum = byCategory.GetValueOrDefault(row.CategoryId);
             byCategory[row.CategoryId] = (sum.Observed + observed, sum.Expected + expected);
         }
-        return new SeasonHistory(sold.Select(row => row.ProductId).ToArray(), verdicts, byCategory);
+        // A launch counts as a purchase like any other: this ranks products, it does not judge their season.
+        var demand = sold.Select(row => 3L * row.W1 + 2L * row.W2 + row.W3).ToArray();
+        return new SeasonHistory(sold.Select(row => row.ProductId).ToArray(), verdicts, demand, byCategory);
     }
 }
