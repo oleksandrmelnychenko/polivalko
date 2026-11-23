@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import { track } from "@/features/analytics";
-import { useCart, useCartQuote } from "@/features/cart";
+import { cartRows, useCart, useCartQuote } from "@/features/cart";
 import { withActiveSession, type CustomerAddress } from "@/features/customer";
 import { checkoutCart } from "@/features/cart";
 import type { Problem } from "@polivalko/shared/api/problem";
@@ -17,7 +17,7 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
   const router = useRouter();
   const cartState = useCart();
   const { lines, setQuantity, remove } = cartState;
-  const { items, quote, current: quoteCurrent, failed: quoteError, refresh: refreshQuote } = useCartQuote();
+  const { items, quote, deliveryQuote, current: quoteCurrent, failed: quoteError, refresh: refreshQuote } = useCartQuote();
   const [chosenDelivery, setDelivery] = useState("nova_poshta");
   const [payment, setPayment] = useState("");
   const point = useDeliveryPoint();
@@ -39,7 +39,6 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
   }
 
   const account = useCheckoutAccount(formRef, lines.length > 0, applyAddress);
-  const quantities = useMemo(() => new Map(lines.map((l) => [l.productId, l.quantity])), [lines]);
 
   useEffect(() => {
     if (!focusInvalid.current) return;
@@ -58,13 +57,14 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
     });
   }, [quote]);
 
-  const deliveryMethods = quote?.deliveryMethods ?? [];
+  const deliveryMethods = deliveryQuote?.deliveryMethods ?? [];
   const deliveryOption = deliveryMethods.find((d) => d.code === chosenDelivery) ?? deliveryMethods[0];
   const delivery = deliveryOption?.code ?? chosenDelivery;
   const paymentOptions = deliveryOption?.paymentMethods ?? [];
   const effectivePayment = paymentOptions.some((p) => p.code === payment) ? payment : (paymentOptions[0]?.code ?? "");
 
   const blocking = quote?.items.some((i) => i.issue) ?? false;
+  const canConfirm = quoteCurrent && !!quote && !!deliveryOption && !!effectivePayment && !blocking && !cartState.error;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -73,11 +73,7 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
       void refreshQuote();
       return;
     }
-    if (!quote || !quoteCurrent || submitting.current || !cartState.ready || !cartState.owner || cartState.saving) return;
-    if (blocking) {
-      setNotice({ kind: "error", title: "Частини товарів не вистачає", text: "Змініть кількість або приберіть позиції, позначені в замовленні." });
-      return;
-    }
+    if (!quote || !canConfirm || submitting.current || !cartState.ready || !cartState.owner || cartState.saving) return;
     const form = new FormData(event.currentTarget);
     const request = orderRequest(form, {
       items, quote, delivery, settlement: point.settlement, warehouseRef: point.warehouseRef, payment: effectivePayment,
@@ -154,12 +150,14 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
   return {
     ready: cartState.ready,
     cartError: cartState.error,
+    refreshCart: cartState.refresh,
     recovering: !!recoveredOrder,
     lines,
-    quantities,
+    rows: cartRows(quote, lines),
     setQuantity,
     remove,
     quote,
+    deliveryQuote,
     quoteError,
     refreshQuote,
     delivery,
@@ -181,6 +179,8 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
       return point.chooseSettlement(next);
     },
     warehouses: point.warehouses,
+    warehouseStatus: point.warehouseStatus,
+    retryWarehouses: point.retryWarehouses,
     warehouseRef: point.warehouseRef,
     setWarehouseRef: (ref: string) => {
       point.setWarehouseRef(ref);
@@ -191,7 +191,7 @@ export function useCheckout(formRef: RefObject<HTMLFormElement | null>, phone: s
     errors,
     notice,
     sending: sending || cartState.saving || !cartState.ready,
-    canConfirm: quoteCurrent && !!quote,
+    canConfirm,
     onSubmit,
   };
 }
