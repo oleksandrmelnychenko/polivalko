@@ -1,5 +1,5 @@
 .dntrade-work-form-body {
-  background: #f4f6f4;
+  background: var(--app-ground);
   flex: 1 1 auto;
   min-width: 0;
   overflow: auto;

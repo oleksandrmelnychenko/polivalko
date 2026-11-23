@@ -12,28 +12,25 @@
   padding-inline: 10px;
 }
 
-.dntrade-section-tabs {
-  flex: 0 0 auto;
-  min-width: 0;
-}
-
 .dntrade-section-tabs > a {
-  border-bottom: 2px solid transparent;
+  border-radius: 999px;
   color: var(--mantine-color-gray-7);
   font-size: 14px;
   font-weight: 600;
-  padding: 10px 12px 8px;
+  padding: 6px 12px;
   text-decoration: none;
   white-space: nowrap;
 }
 
-.dntrade-section-tabs > a:hover,
-.dntrade-section-tabs > a[aria-current='page'] {
-  color: var(--brand-accent);
+.dntrade-section-tabs { gap: 4px; padding-block: 8px; }
+
+.dntrade-section-tabs > a:hover {
+  background: var(--app-ground);
 }
 
 .dntrade-section-tabs > a[aria-current='page'] {
-  border-bottom-color: currentColor;
+  background: var(--brand-ink);
+  color: white;
 }
 
 .dntrade-section-tabs > a:focus-visible {

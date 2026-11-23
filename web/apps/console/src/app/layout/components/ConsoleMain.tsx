@@ -13,11 +13,11 @@ export function ConsoleMain({ children, dashboard }: PropsWithChildren<{ dashboa
   const isCatalogList = activeSection?.id === 'catalog' && Boolean((matchesItem && activeItem) || productDialog || catalogImport)
   const siteWorkspace = Boolean(useMatch('/site/*'))
   const pageEditor = useMatch('/site/pages/:slug')
-  const shopSettings = useMatch('/settings/shop')
+  const settingsWorkspace = useMatch('/settings/*')
   const hasTabHeading = activeSectionItems.length > 1 && Boolean(matchesItem) && (activeSection?.id === 'settings' || activeSection?.id === 'system')
   const compactHeader = hasTabHeading || isCatalogList || activeSection?.id === 'partners' || (siteWorkspace && !pageEditor)
   return (
-    <AppShell.Main id="main" data-section={activeSection?.id} data-site-workspace={siteWorkspace || Boolean(shopSettings) || undefined}>
+    <AppShell.Main id="main" data-section={activeSection?.id} data-site-workspace={siteWorkspace || Boolean(settingsWorkspace) || undefined}>
       <div className="console-content">
         {compactHeader && <h1 className="visually-hidden">{catalogImport ? 'Імпорт товарів' : activeItem?.label}</h1>}
         {!dashboard && !compactHeader && <div className="console-page-title-row">

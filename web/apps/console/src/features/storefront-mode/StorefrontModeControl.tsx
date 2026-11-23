@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Button, Group, NativeSelect, Radio, Stack, Text, TextInput } from '@mantine/core'
+import { ActionIcon, Alert, Button, Group, NativeSelect, SegmentedControl, Text, TextInput } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { IconArrowDown, IconArrowUp, IconBuildingStore, IconChevronDown, IconGripVertical, IconPackage, IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
@@ -26,6 +26,12 @@ type Setting = components['schemas']['StorefrontModeDto']
 type Product = components['schemas']['ProductListItemDto']
 const maxPins = 12
 const count = new Intl.NumberFormat('uk-UA')
+function previewRows(data: components['schemas']['StorefrontPreviewDto'] | Product[] | null | undefined, term = '') {
+  if (!Array.isArray(data)) return data?.items ?? []
+  const query = term.toLocaleLowerCase('uk-UA')
+  return data.filter(product => !query || [product.name, product.sku].some(value => value?.toLocaleLowerCase('uk-UA').includes(query)))
+    .map(product => ({ product, season: '', source: '' }))
+}
 function ProductInfo({ product }: { product: Product }) {
   return <>
     <span className="storefront-product-image">{product.imageUrl
@@ -105,10 +111,10 @@ function ModeEditor({ initial, onClose, onSaved }: { initial: Setting; onClose: 
   const end = mode === 'seasonal' || !through ? null : through
   const invalid = Boolean(end && end < kyivDate())
   const dirty = mode !== baseline.mode || end !== (baseline.through ?? null) || pins.join() !== (baseline.pinnedProductIds ?? []).join()
-  const items = preview.data?.items ?? []
+  const items = previewRows(preview.data)
   const byId = new Map(items.map(item => [item.product.id, item]))
   // The catalog starts with the pins, in the order chosen here. A search shows only what it found.
-  const rows = searching ? lookedUp.data?.items ?? []
+  const rows = searching ? previewRows(lookedUp.data, found)
     : [...pins.flatMap(id => byId.get(id) ?? []), ...items.filter(item => !pins.includes(item.product.id))]
   const missing = preview.status === 'ready' ? pins.filter(id => !byId.has(id)) : []
   const counts = preview.data?.counts
@@ -143,16 +149,16 @@ function ModeEditor({ initial, onClose, onSaved }: { initial: Setting; onClose: 
     } catch { setError('Немає зв’язку з магазином. Спробуйте ще раз.') }
     finally { setBusy(false) }
   }
-  return <AppEditorModal opened size="standard" className="storefront-mode-modal" title={<MetricLabel icon={IconBuildingStore}>Режим вітрини</MetricLabel>} onClose={() => { if (!busy) onClose() }}
+  return <AppEditorModal opened size="wide" className="storefront-mode-modal" title={<MetricLabel icon={IconBuildingStore}>Режим вітрини</MetricLabel>} onClose={() => { if (!busy) onClose() }}
     footer={<Group justify="flex-end"><Button variant="default" disabled={busy} onClick={onClose}>Закрити</Button>
       <Button loading={busy} disabled={!dirty || invalid || missing.length > 0 || preview.status !== 'ready'} onClick={() => void save()}>Застосувати</Button></Group>}>
-    <Stack gap="xs">
+    <div className="storefront-mode-layout">
       <section className="storefront-mode-card"><Group justify="space-between" gap="xs"><h3 id="storefront-order-label">Порядок товарів</h3>
         <TableChip tone="success" dot value={'Зараз · ' + titleOf(baseline.mode) + (baseline.through ? ' до ' + dateLabel(baseline.through) : '')} /></Group>
-      <Radio.Group aria-labelledby="storefront-order-label" value={mode} onChange={setMode}>
-        <div className="storefront-mode-options">{modes.map(option =>
-          <Radio key={option.value} disabled={busy} value={option.value} label={option.title} description={option.description} />)}</div>
-      </Radio.Group>
+      <SegmentedControl className="storefront-mode-options" aria-labelledby="storefront-order-label"
+        size="xs" radius="xl" color="dark" value={mode} onChange={setMode} disabled={busy}
+        data={modes.map(option => ({ value: option.value, label: option.title }))} />
+      <Text size="sm" c="dimmed">{modes.find(option => option.value === mode)?.description}</Text>
       {mode !== 'seasonal' && <TextInput type="date" label="Діє до кінця дня за Києвом" description="Без дати режим діятиме до ручної зміни."
         value={through} min={kyivDate()} disabled={busy} onChange={event => setThrough(event.currentTarget.value)}
         error={invalid ? 'Оберіть сьогоднішню або майбутню дату.' : undefined} mt="sm" maw={360} />}</section>
@@ -169,17 +175,19 @@ function ModeEditor({ initial, onClose, onSaved }: { initial: Setting; onClose: 
           : <Text size="sm" role="status">Товарів за цим пошуком немає.</Text>)}
       </section>
       <section className="storefront-mode-card" aria-label="Попередній перегляд каталогу">
-        <Group justify="space-between" gap="xs"><h3>{searching ? 'Знайдені товари' : 'Перші 48 товарів у каталозі'}</h3>
+        <Group justify="space-between" gap="xs"><h3>{searching ? 'Знайдені товари' : Array.isArray(preview.data) ? 'Перші 12 товарів у каталозі' : 'Перші 48 товарів у каталозі'}</h3>
           {counts && <span className="storefront-season-counts">
             <TableChip tone={seasonTone('in_season')} value={seasonLabel('in_season') + ' · ' + count.format(counts.inSeason)} />
             <TableChip tone={seasonTone('all_year')} value={seasonLabel('all_year') + ' · ' + count.format(counts.allYear)} />
             <TableChip tone={seasonTone('off_season')} value={seasonLabel('off_season') + ' · ' + count.format(counts.offSeason)} />
           </span>}</Group>
-        {mode === 'seasonal' && <NativeSelect mt="xs" label="Місяць перегляду" value={String(month)} data={monthOptions}
-          description={month === currentMonth ? 'Порядок на сьогодні за київським часом.' : 'Прогноз на 15-те число за сьогоднішніми залишками. Місяць змінює лише попередній перегляд.'}
+        <div className="storefront-preview-tools">
+        {mode === 'seasonal' && <NativeSelect label="Місяць перегляду" value={String(month)} data={monthOptions}
+          description={month === currentMonth ? undefined : 'Прогноз на 15-те число за сьогоднішніми залишками. Місяць змінює лише попередній перегляд.'}
           onChange={event => { const value = Number(event.currentTarget.value); setSelectedMonth(value === currentMonth ? null : value) }} />}
-        <TextInput mt="xs" aria-label="Пошук товару в перегляді" placeholder="Знайти товар і побачити його сезон" radius="xl"
+        <TextInput label="Пошук у каталозі" aria-label="Пошук товару в перегляді" placeholder="Назва або артикул товару" radius="xl"
           leftSection={<IconSearch size={16} />} value={lookup} maxLength={128} onChange={event => setLookup(event.currentTarget.value)} />
+        </div>
         {missingSections.length > 0 && <Alert color="orange" mt="xs" title={'Розділів із сезонних правил немає в каталозі · ' + missingSections.length}>
           {missingSections.join('; ')}. Розділ перейменовано або прибрано, тож його товари лишилися без сезонних правил — правила треба оновити.</Alert>}
         {missing.length > 0 && <Alert color="orange" mt="xs">Закріплених товарів поза каталогом · {missing.length}{' '}
@@ -207,9 +215,9 @@ function ModeEditor({ initial, onClose, onSaved }: { initial: Setting; onClose: 
               }}>
               <span className="storefront-mode-rank" aria-hidden="true">{searching ? '—' : index + 1}</span>
               <ProductInfo product={product} />
-              <span className="storefront-season"><TableChip tone={seasonTone(season)} value={seasonLabel(season)}
+              {season && <span className="storefront-season"><TableChip tone={seasonTone(season)} value={seasonLabel(season)}
                 title={seasonReason(season, source)} /><small>{sourceLabel(source)}</small>
-                {searching && pins.includes(product.id) && <TableChip tone="product" value="Закріплено" />}</span>
+                {searching && pins.includes(product.id) && <TableChip tone="product" value="Закріплено" />}</span>}
               {pinIndex >= 0 && <div className="storefront-pin-actions">
                 <span className="app-table-chip is-product storefront-pin-grip" draggable={!busy && pins.length > 1}
                   title={pins.length > 1 ? 'Перетягнути на місце іншого закріпленого товару' : 'Закріплено'}
@@ -231,6 +239,6 @@ function ModeEditor({ initial, onClose, onSaved }: { initial: Setting; onClose: 
           })}</ol> : <Text size="sm" role="status">{searching ? 'Товарів за цим пошуком немає.' : 'Опублікованих товарів поки немає.'}</Text>}
       </section>
       {error && <Alert color="red" role="alert">{error}</Alert>}
-    </Stack>
+    </div>
   </AppEditorModal>
 }
