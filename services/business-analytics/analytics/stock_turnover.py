@@ -1,6 +1,6 @@
 """Turnover of catalog products with little or no stock available to the shop."""
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_CEILING
 from threading import Lock
 from time import monotonic
@@ -46,12 +46,18 @@ def purchase_plan(sales, known, stock_unit, available, days, cover_days, arrival
     priced = known and net > 0 and all(p["profit"] is not None for p in sales)
     profit = sum(p["profit"] for p in sales) if priced else None
     unit = unit_label(stock_unit)
-    plan = dict(unit=unit or None, dailyRate=None, stockDays=None, needBeforeIncoming=None, need=None, minimumNeed=None, buyQuantity=None,
-                priorityProfit=None, margin=profit / net if priced else None, purchaseStatus="sales")
+    plan = dict(unit=unit or None, unitSource=None, dailyRate=None, stockDays=None, needBeforeIncoming=None, need=None, minimumNeed=None,
+                buyQuantity=None, priorityProfit=None, margin=profit / net if priced else None, purchaseStatus="sales")
     if not known:
         return plan
     if sales:
         units = {unit_label(p["salesUnit"]) for p in sales}
+        named = units - {"catalog-base", ""}
+        if not unit and len(named) == 1:
+            # The stock report carries no unit for this product, and every sale names the same one.
+            # The demand forecast already treats a product with one sales unit as stocked in it.
+            unit = next(iter(named))
+            plan["unitSource"] = "sales"
         if "catalog-base" in units:
             units.remove("catalog-base")
             units.add(unit or "од")
@@ -70,7 +76,8 @@ def purchase_plan(sales, known, stock_unit, available, days, cover_days, arrival
     gross_gap = max(Decimal(0), demand * cover_days - available * days)
     scheduled = dict(arrivals)
     gap = uncovered_gap(demand, available, days, cover_days, scheduled)
-    step = Decimal(1) if unit == "шт" else Decimal(".001")
+    # "од" stands for a unit that neither the stock report nor a sale names: order it in whole units.
+    step = Decimal(1) if unit in ("шт", "од") else Decimal(".001")
     need = (gap / (days * step)).to_integral_value(rounding=ROUND_CEILING) * step
     plan["needBeforeIncoming"] = (gross_gap / (days * step)).to_integral_value(rounding=ROUND_CEILING) * step
     plan["need"] = need
@@ -95,7 +102,8 @@ def purchase_plan(sales, known, stock_unit, available, days, cover_days, arrival
     return dict(plan, purchaseStatus="buy", buyQuantity=minimum, priorityProfit=profit * uncovered / (days * observed))
 
 
-def exposure(report, catalog, cover_days=DEFAULT_COVER_DAYS, supplier_docs=(), register=None, receipt_prices=(), season_profiles=None):
+def exposure(report, catalog, cover_days=DEFAULT_COVER_DAYS, supplier_docs=(), register=None, receipt_prices=(), season_profiles=None,
+             today=None):
     catalog = list(catalog)
     by_id = {p["id"]: p for p in catalog}
     by_external = defaultdict(set)
@@ -103,7 +111,8 @@ def exposure(report, catalog, cover_days=DEFAULT_COVER_DAYS, supplier_docs=(), r
         external = identifier(p["external"])
         if external:
             by_external[external].add(p["id"])
-    today = date.fromisoformat(report["through"])
+    # The sales period ends before the day of the plan; deliveries and prices are judged on that day.
+    today = today or date.fromisoformat(report["through"])
     incoming, source = incoming_by_product(supplier_docs, register or {}, by_external)
     receipts = index_receipts(receipt_prices, by_id, by_external)
     seasons = season_profiles(by_id, by_external) if season_profiles else {}
@@ -157,8 +166,12 @@ def exposure(report, catalog, cover_days=DEFAULT_COVER_DAYS, supplier_docs=(), r
     known = [r["net"] for r in rows if r["net"] is not None]
     subtotal = sum(known, Decimal(0)) if known or not rows else None
     out = sum(r["available"] <= 0 for r in rows)
-    return dict(start=report["start"], through=report["through"], periodNet=period_net, threshold=THRESHOLD,
+    return dict(start=report["start"], through=report["through"], asOf=str(today), periodNet=period_net, threshold=THRESHOLD,
                 coverDays=cover_days, buyCount=sum(r["purchaseStatus"] == "buy" for r in rows),
+                # Sales documents whose lines do not add up. One of them leaves the sales of every product
+                # unconfirmed, so the queue is empty and has to say why.
+                incompleteSales=report["incompleteProducts"],
+                supplyReview=sum(r["purchaseStatus"] == "supply-review" for r in rows),
                 seasonal=season_profiles is not None, seasonalReview=sum(r["purchaseStatus"] == "season-review" for r in rows),
                 supplierSource=source, supplierBudget=supplier_budget(rows, today),
                 withOrders=sum(bool(r["supply"]["orders"]) for r in rows),
@@ -173,7 +186,10 @@ _profiles = {}
 
 
 def stock_page(through, days, page, stock, search, cover_days=DEFAULT_COVER_DAYS, sort="turnover", seasonal=False):
-    report = dashboard(through, days)
+    # Today's sales are not finished. Counted as a whole day they would lower a 7-day rate, and the
+    # purchase need with it, by up to a seventh until closing time.
+    sold_through = through - timedelta(days=1)
+    report = dashboard(sold_through, days)
     cache_key = (days, cover_days, "seasonal") if seasonal else (days, cover_days)
     with _lock:
         cached = _cache.get(cache_key)
@@ -181,10 +197,10 @@ def stock_page(through, days, page, stock, search, cover_days=DEFAULT_COVER_DAYS
             with production() as conn:
                 def load_seasons(by_id, by_external):
                     saved = _profiles.get((days, cover_days))
-                    if saved and saved[0] == through and saved[1] > monotonic():
+                    if saved and saved[0] == sold_through and saved[1] > monotonic():
                         return saved[2]
-                    result = profiles(history(conn, through, days, cover_days), by_id, by_external, days, cover_days)
-                    _profiles[days, cover_days] = through, monotonic() + 1800, result
+                    result = profiles(history(conn, sold_through, days, cover_days), by_id, by_external, days, cover_days)
+                    _profiles[days, cover_days] = sold_through, monotonic() + 1800, result
                     return result
 
                 supplier_docs = list(conn.execute(DOCUMENTS, (through,through)))
@@ -192,16 +208,22 @@ def stock_page(through, days, page, stock, search, cover_days=DEFAULT_COVER_DAYS
                 prices = conn.execute(RECEIPT_PRICES, (through,))
                 result = exposure(report, conn.execute(CATALOG), cover_days, supplier_docs,
                                   register_entries(register["tables"]) if register else {}, prices,
-                                  load_seasons if seasonal else None)
+                                  load_seasons if seasonal else None, today=through)
             _cache[cache_key] = report, monotonic()+120, result
         else:
             result = cached[2]
     term = search.casefold().strip()
-    filtered = [r for r in result["rows"]
-                if (stock == "all" or (stock in ("buy", "season-review") and r["purchaseStatus"] == stock)
-                    or (stock == "ordered" and r["supply"]["orders"])
-                    or (stock == "low" and r["available"] > 0) or (stock == "out" and r["available"] <= 0))
-                and (term in r["name"].casefold() or term in r["sku"].casefold())]
+    searched = [r for r in result["rows"] if term in r["name"].casefold() or term in r["sku"].casefold()]
+    # The filter labels count what the search leaves; the turnover header above them keeps every product.
+    counts = dict(all=len(searched), buy=sum(r["purchaseStatus"] == "buy" for r in searched),
+                  supplyReview=sum(r["purchaseStatus"] == "supply-review" for r in searched),
+                  seasonReview=sum(r["purchaseStatus"] == "season-review" for r in searched),
+                  ordered=sum(bool(r["supply"]["orders"]) for r in searched),
+                  out=sum(r["available"] <= 0 for r in searched), low=sum(r["available"] > 0 for r in searched))
+    filtered = [r for r in searched
+                if stock == "all" or (stock in ("buy", "season-review", "supply-review") and r["purchaseStatus"] == stock)
+                or (stock == "ordered" and r["supply"]["orders"])
+                or (stock == "low" and r["available"] > 0) or (stock == "out" and r["available"] <= 0)]
     if sort == "purchase":
         priority = {"buy": 0, "supply-review": 1, "season-review": 1, "reserves": 1, "cost": 2, "price": 3,
                     "units": 4, "sales": 4, "covered": 5, "incoming": 5, "no-demand": 6}
@@ -209,5 +231,5 @@ def stock_page(through, days, page, stock, search, cover_days=DEFAULT_COVER_DAYS
         filtered.sort(key=lambda r: (priority[r["purchaseStatus"]], -(r["priorityProfit"] or 0)))
     page_size = PURCHASE_PAGE_SIZE if stock == "buy" else PAGE_SIZE
     page = min(page, max(1, (len(filtered) + page_size - 1) // page_size))
-    return dict(result, matches=len(filtered), page=page, pageSize=page_size,
+    return dict(result, counts=counts, matches=len(filtered), page=page, pageSize=page_size,
                 rows=filtered[(page-1)*page_size:page*page_size])

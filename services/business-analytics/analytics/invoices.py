@@ -2,8 +2,10 @@
 from datetime import date, timedelta
 from decimal import Decimal
 from itertools import chain
+from threading import Lock
+from time import monotonic
 
-from .register import business_day, identifier, kind_of, number, sale_line
+from .register import INACTIVE, business_day, identifier, kind_of, number, sale_line
 from .source import ARCHIVE_SQL, archived_rows, production
 
 
@@ -26,33 +28,41 @@ ARCHIVE_LINES = ARCHIVE_SQL.replace("DAY_FILTER", """r.source_day BETWEEN %s AND
 # The accounting projection fills parent_ref only from parent_document.external_id. The parent
 # also arrives as a plain identifier or as an object with only an id; the archive reader and the
 # overview register accept those forms. Without them a receipt issued for a posted invoice would
-# count as a second sale.
+# count as a second sale. The source can also list a receipt under its invoice without repeating
+# the invoice in the receipt body: then only the import envelope, kept in the archive, names it.
 PARENT_REF = """coalesce(nullif(d.parent_ref,''), CASE jsonb_typeof(d.details->'parent_document')
     WHEN 'string' THEN nullif(d.details->>'parent_document','') WHEN 'number' THEN d.details->>'parent_document'
-    WHEN 'object' THEN nullif(d.details#>>'{parent_document,id}','') END)"""
+    WHEN 'object' THEN nullif(d.details#>>'{parent_document,id}','') END,
+    (SELECT nullif(a.parent_source_id,'') FROM integration.dntrade_archive_records a WHERE a.id=d.id))"""
 
-# Sum the cash register in PostgreSQL so annual charts do not need to transfer
-# every receipt or wait for the assortment and forecast models to finish.
-INDEPENDENT_RECEIPTS = """
+# The register's status and currency come from the import envelope. A sales invoice is also checked
+# against its own body (kind_of, currency_valid), so a receipt gets the same two checks.
+BODY_ACTIVE = ("lower(btrim(coalesce(d.details->>'status',''))) NOT IN ("
+               + ",".join(f"'{status}'" for status in sorted(INACTIVE)) + ")")
+BODY_IN_HRYVNIA = "lower(btrim(coalesce(d.details->>'currency_iso',''))) IN ('','0','uah','980')"
+
+# Receipts that are sales of their own. A reader that reports what it leaves out checks the body
+# currency of each row itself (body_in_hryvnia); every other reader takes INDEPENDENT_RECEIPTS.
+INDEPENDENT_RECEIPT_ROWS = """
 WHERE d.entity_type='receipt' AND lower(d.kind) IN ('cash','6','receipt','salereceipt','salebyreceipt')
   AND lower(d.status) IN ('active','активна','активний','posted') AND lower(d.currency) IN ('uah','980')
-  AND d.day >= %s AND d.day < %s
+  AND d.day >= %s AND d.day < %s AND BODY_ACTIVE
   AND NOT EXISTS (
       SELECT 1 FROM accounting.documents i
       WHERE i.source_account=d.source_account AND lower(i.source_id)=lower(PARENT_REF)
         AND i.entity_type='invoice' AND lower(i.kind) IN ('out','3','sale','salesinvoice','outgoinginvoice')
         AND lower(i.status) IN ('active','активна','активний','posted')
   )
-""".replace("PARENT_REF", PARENT_REF)
-CASH_MONTHS = """
-SELECT extract(month FROM d.day)::int AS month, count(*) AS documents,
-       sum(abs(d.total)) AS amount, sum(s.amount) AS lines,
-       count(*) FILTER (WHERE d.total IS NULL OR s.amount IS NULL OR abs(d.total) <> s.amount
-                           OR a.status IS DISTINCT FROM d.status OR a.source_day IS DISTINCT FROM d.day
-                           OR CASE WHEN a.source_date ~ '(Z|[+-][0-9]{2}:[0-9]{2})$'
-                                   THEN (a.source_date::timestamptz AT TIME ZONE 'Europe/Kyiv')::date <> d.day
-                                   ELSE false END
-                           OR s.invalid > 0) AS discrepancies
+""".replace("PARENT_REF", PARENT_REF).replace("BODY_ACTIVE", BODY_ACTIVE)
+# Sum the cash register in PostgreSQL so annual charts do not need to transfer
+# every receipt or wait for the assortment and forecast models to finish.
+INDEPENDENT_RECEIPTS = INDEPENDENT_RECEIPT_ROWS + "  AND " + BODY_IN_HRYVNIA + "\n"
+KYIV_DAY = """CASE WHEN a.source_date ~ '(Z|[+-][0-9]{2}:[0-9]{2})$'
+            THEN (a.source_date::timestamptz AT TIME ZONE 'Europe/Kyiv')::date END"""
+CASH_DISCREPANCY = """(d.total IS NULL OR s.amount IS NULL OR abs(d.total) <> s.amount
+        OR a.status IS DISTINCT FROM d.status OR a.source_day IS DISTINCT FROM d.day
+        OR coalesce(KYIV_DAY <> d.day, false) OR s.invalid > 0)""".replace("KYIV_DAY", KYIV_DAY)
+CASH_FROM = """
 FROM accounting.documents d LEFT JOIN integration.dntrade_archive_records a ON a.id=d.id
 LEFT JOIN LATERAL (
     SELECT sum(abs(CASE WHEN p->>'total' ~ '^[+-]?[0-9]+([.][0-9]+)?$'
@@ -65,7 +75,17 @@ LEFT JOIN LATERAL (
     FROM jsonb_array_elements(CASE WHEN jsonb_typeof(a.payload::jsonb#>'{raw,products}')='array'
                                    THEN a.payload::jsonb#>'{raw,products}' ELSE '[]'::jsonb END) p
 ) s ON true
-""" + INDEPENDENT_RECEIPTS + " GROUP BY 1"
+""" + INDEPENDENT_RECEIPTS
+CASH_MONTHS = """
+SELECT extract(month FROM d.day)::int AS month, count(*) AS documents,
+       sum(abs(d.total)) AS amount, sum(s.amount) AS lines,
+       count(*) FILTER (WHERE CASH_DISCREPANCY) AS discrepancies""".replace("CASH_DISCREPANCY", CASH_DISCREPANCY) + CASH_FROM + " GROUP BY 1"
+# The receipts behind that count, with what the count looked at, so each can be named with its reason.
+CASH_ISSUES = """
+SELECT d.id::text, coalesce(nullif(d.number,''), d.source_id) AS number, d.day, abs(d.total) AS header, s.amount AS lines,
+       a.id IS NOT NULL AS archived, a.status IS DISTINCT FROM d.status AS status_differs, a.source_day,
+       KYIV_DAY AS kyiv_day, s.invalid""".replace("KYIV_DAY", KYIV_DAY) + CASH_FROM + "  AND " + CASH_DISCREPANCY + """
+ORDER BY d.day, d.id LIMIT 50"""
 
 
 def currency_valid(doc):
@@ -73,7 +93,25 @@ def currency_valid(doc):
     return bool(values) and values <= {"uah", "980"}
 
 
+def body_in_hryvnia(doc):
+    """The register row of an independent receipt is in hryvnia; its body must not name another currency."""
+    return identifier(doc.get("raw_currency")) in ("", "uah", "980")
+
+
+_years_lock = Lock()
+_years = None
+
+
 def report_years(today):
+    """Years that have sales. Finding them checks the body of every receipt, so the answer is kept for 15 minutes."""
+    global _years
+    with _years_lock:
+        if _years is None or _years[0] != today or monotonic() >= _years[1]:
+            _years = today, monotonic() + 900, read_years(today)
+        return _years[2]
+
+
+def read_years(today):
     bounds = date(1900, 1, 1), today + timedelta(days=1)
     with production() as conn:
         headers = conn.execute("""
@@ -191,6 +229,30 @@ def add_cash(report, cash):
     return report
 
 
+def cash_issue(row):
+    """Name a receipt that the monthly count treats as a discrepancy, in the shape of an invoice issue."""
+    reasons = []
+    if not row["archived"]:
+        reasons.append("Відсутній запис джерела в архіві")
+    else:
+        if row["lines"] is None:
+            reasons.append("Відсутні товарні рядки джерела")
+        if row["status_differs"]:
+            reasons.append("Статус у реєстрі відрізняється від статусу в архіві")
+        if row["source_day"] != row["day"]:
+            reasons.append(f"Дата в реєстрі {row['day']}, дата в архіві {row['source_day']}")
+        elif row["kyiv_day"] and row["kyiv_day"] != row["day"]:
+            reasons.append(f"Дата в реєстрі {row['day']}, дата джерела за Києвом {row['kyiv_day']}")
+    if row["header"] is None:
+        reasons.append("Недостатньо даних для звірки суми")
+    elif row["lines"] is not None and row["header"] != row["lines"]:
+        reasons.append("Суми відрізняються")
+    if row["invalid"]:
+        reasons.append("Є некоректні товарні рядки")
+    return dict(id=row["id"], number=row["number"], day=str(row["day"]), header=row["header"], lines=row["lines"],
+                inRegister=True, receipt=True, reason=". ".join(reasons))
+
+
 def read_year(year, through=None):
     last = min(through or date(year, 12, 31), date(year, 12, 31))
     start, end = date(year, 1, 1), last + timedelta(days=1)
@@ -200,4 +262,7 @@ def read_year(year, through=None):
         archive = archived_rows(conn, ARCHIVE_LINES, (start - timedelta(days=1), end))
         report = compare(year, headers, chain(archive, native), last)
         add_cash(report, conn.execute(CASH_MONTHS, (start, end)))
+        # Listing repeats the pass over the archived bodies, so it runs only when the monthly count found something.
+        found = report["total"]["cashDiscrepancies"]
+        report["cashIssues"] = [cash_issue(r) for r in conn.execute(CASH_ISSUES, (start, end))] if found else []
     return dict(report, through=str(last), months=report["months"][:last.month])

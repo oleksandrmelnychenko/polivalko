@@ -5,7 +5,7 @@ from itertools import chain
 from threading import Lock
 from time import monotonic
 
-from .invoices import INDEPENDENT_RECEIPTS, PARENT_REF, currency_valid
+from .invoices import INDEPENDENT_RECEIPT_ROWS, PARENT_REF, body_in_hryvnia, currency_valid
 from .product_contribution import turnover_ranking
 from .purchase_cost import LINES, ORG, enrich_costs
 from .register import kind_of, number, sale_line
@@ -20,7 +20,7 @@ SELECT d.day, d.entity_type, d.source_account AS account, d.kind, d.status, d.cu
 FROM accounting.documents d
 """
 HEADERS = FIELDS + "WHERE d.entity_type IN ('invoice','customerReturn') AND d.day >= %s AND d.day < %s"
-RECEIPTS = FIELDS + INDEPENDENT_RECEIPTS
+RECEIPTS = FIELDS + INDEPENDENT_RECEIPT_ROWS
 
 
 def totals():
@@ -40,7 +40,7 @@ def summarize(rows, through, days):
             continue
         amount = number(row["total"])
         day = row["day"]
-        if kind == "invalid" or amount is None or (kind != "receipt" and not currency_valid(row)):
+        if kind == "invalid" or amount is None or not (body_in_hryvnia if kind == "receipt" else currency_valid)(row):
             excluded += int(day >= start)
             continue
         amount = abs(amount)
@@ -111,12 +111,16 @@ def dashboard(through, days):
     start = through - timedelta(days=days - 1)
     bounds = start, start - timedelta(days=days), through + timedelta(days=1)
     with _lock:
-        saved = _cache.get(days)
-        if saved and saved[0] == through and saved[1] > monotonic():
-            return saved[2]
+        saved = _cache.get((days, through))
+        if saved and saved[0] > monotonic():
+            return saved[1]
         with production() as conn:
             rows = list(chain(conn.execute(HEADERS, bounds), conn.execute(RECEIPTS, bounds)))
             enrich_costs(conn, rows, start)
             result = summarize(rows, through, days)
-        _cache[days] = through, monotonic() + 120, result
+        # The sales tiles read the period that ends today, the purchase queue the one that ended
+        # yesterday. Both stay; periods that ended earlier are of no use any more.
+        for stale in [key for key in _cache if key[1] < through - timedelta(days=1)]:
+            del _cache[stale]
+        _cache[days, through] = monotonic() + 120, result
         return result

@@ -58,8 +58,15 @@ export type SupplierBudget = {
 type StockTurnoverReport = {
   seasonal?: boolean
   seasonalReview?: number
+  // Sales documents of the period whose lines do not add up; any of them leaves every product without confirmed sales.
+  incompleteSales?: number
+  supplyReview?: number
+  // The same counters for the rows the search leaves.
+  counts?: { all: number; buy: number; supplyReview: number; seasonReview: number; ordered: number; out: number; low: number }
   start: string
+  // The last whole day of the sales period; asOf is the day the plan is made, one day later.
   through: string
+  asOf?: string
   periodNet: number
   threshold: number
   coverDays: number
@@ -87,6 +94,8 @@ type StockTurnoverReport = {
     net: number | null
     share: number | null
     unit: string | null
+    // 'sales' when the stock report names no unit and the unit of the sales documents is used instead.
+    unitSource?: 'sales' | null
     dailyRate: number | null
     season?: PurchaseSeason | null
     historicalDemand?: number
@@ -127,6 +136,8 @@ export const getClientRecommendations = (days: number) =>
 
 type RecommendationMetrics = {
   offered: number; accepted: number; sold: number; invoices: number; conversionRate: number | null
+  // Invoices posted in the period whose offer was made before it: they add turnover without adding to the conversion.
+  earlierInvoices?: number
   turnover: number; profit: number | null; coveredProfit: number; priced: number; estimated: number
 }
 export type RecommendationGroup = RecommendationMetrics & { id: string; name: string; sku?: string | null }
@@ -135,7 +146,8 @@ export type RecommendationPeriod = RecommendationMetrics & {
 }
 export type RecommendationResultsReport = {
   through: string; periods: RecommendationPeriod[]
-  invoices: { id: string; number: string; day: string; turnover: number; profit: number | null; estimated: boolean }[]
+  // day is the date written on the invoice; soldDay is the day it was posted, which decides the period.
+  invoices: { id: string; number: string; day: string; soldDay?: string; turnover: number; profit: number | null; estimated: boolean }[]
 }
 export const getRecommendationResults = () => readBusiness<RecommendationResultsReport>('documents', 'analysis=recommendation-results')
 
