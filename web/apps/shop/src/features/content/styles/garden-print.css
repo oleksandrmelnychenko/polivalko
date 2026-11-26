@@ -1,0 +1,53 @@
+/* Two cropped leaf forms share the same baseline across the shop's information pages. */
+.garden-print {
+  --paper: #f4f5f3;
+  --leaf: #dce5da;
+  --fold: #e5ebe2;
+  --outline: #c9d6c8;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--paper);
+  border: 1px solid var(--color-rule);
+}
+.garden-print[data-tone="sand"], .contact-poster.garden-print {
+  --paper: #f5f4f1;
+  --leaf: #e0dfd4;
+  --fold: #e9e8df;
+  --outline: #d0d0c2;
+}
+.garden-print[data-tone="mist"] {
+  --paper: #f2f5f4;
+  --leaf: #d9e4e1;
+  --fold: #e4ebe9;
+  --outline: #c8d7d2;
+}
+.garden-print::before, .garden-print::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  width: min(53%, 510px);
+  aspect-ratio: 1;
+  right: -5%;
+  bottom: -15%;
+  border-radius: 100% 0;
+}
+.garden-print::before {
+  border: 1px solid var(--outline);
+  transform: translate(-40%, 8%) rotate(-24deg);
+}
+.garden-print .btn.btn--graphite, .story-garden .story-garden__links .btn {
+  border-radius: var(--radius-pill);
+  box-shadow: none;
+}
+.garden-print::after {
+  background: linear-gradient(135deg, var(--leaf) 50%, var(--fold) 50%);
+}
+.customer-banner.garden-print::before, .customer-banner.garden-print::after {
+  width: 68%;
+  bottom: -8%;
+}
+@media (max-width: 48rem) {
+  .garden-print::before, .garden-print::after { right: -12%; opacity: .6; }
+}
