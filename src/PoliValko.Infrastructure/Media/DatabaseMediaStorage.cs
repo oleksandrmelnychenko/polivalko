@@ -11,7 +11,7 @@ internal sealed class DatabaseMediaStorage(PoliValkoDbContext db, IOptions<Media
     {
         var settings = options.Value;
         var image = await ImageUpload.ReadAsync(folder, content, settings.MaxUploadBytes, time.GetUtcNow(), ct);
-        await db.Database.ExecuteSqlInterpolatedAsync(
+        await db.Database.ExecuteSqlAsync(
             $"INSERT INTO platform.media_files (name, content_type, data) VALUES ({image.Pathname}, {image.ContentType}, {image.Bytes})", ct);
         return new StoredMedia($"{settings.PublicPath.TrimEnd('/')}/{image.Pathname}", image.ContentType, image.Bytes.Length);
     }
@@ -20,7 +20,7 @@ internal sealed class DatabaseMediaStorage(PoliValkoDbContext db, IOptions<Media
     {
         var prefix = options.Value.PublicPath.TrimEnd('/') + "/";
         if (url.StartsWith(prefix, StringComparison.Ordinal))
-            await db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM platform.media_files WHERE name = {url.Substring(prefix.Length)}", ct);
+            await db.Database.ExecuteSqlAsync($"DELETE FROM platform.media_files WHERE name = {url.Substring(prefix.Length)}", ct);
     }
 
     public static async Task<IResult> ReadAsync(string name, PoliValkoDbContext db, HttpContext http, CancellationToken ct)
