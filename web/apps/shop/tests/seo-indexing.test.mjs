@@ -216,3 +216,74 @@ test("no host redirect without a site address, and never from the shop's own hos
   assert.deepEqual(duplicateHostRedirects("  "), []);
   assert.deepEqual(duplicateHostRedirects("https://polivalko.vercel.app"), []);
 });
+
+test("a long text is clipped at a word boundary and marked with an ellipsis", () => {
+  const { clip } = src("features/product/lib/description.ts");
+
+  assert.equal(clip("Шланг для поливу саду", 18), "Шланг для поливу…");
+  assert.equal(clip("Шланг, який не перекручується", 8), "Шланг…");
+  assert.equal(clip("Шланг", 18), "Шланг");
+});
+
+test("structured data describes the product with its own text in full, not the first 160 characters", () => {
+  const { markupDescription } = src("features/product/lib/description.ts");
+  const first = "Металевий імпульсний зрошувач на кілку для поливу великих газонів, городу й саду.";
+  const second = "Сектор поливу налаштовується від двадцяти до трьохсот шістдесяти градусів, а радіус сягає дванадцяти метрів за нормального тиску води в системі.";
+
+  const description = markupDescription({ descriptionHtml: `<p>${first}</p><p>${second}</p>`, seoDescription: "Шаблон магазину" });
+
+  assert.equal(description, `${first} ${second}`);
+  assert.ok(description.length > 160);
+});
+
+test("without its own text the product markup falls back to the SEO description, or leaves the field out", () => {
+  const { markupDescription } = src("features/product/lib/description.ts");
+
+  assert.equal(markupDescription({ descriptionHtml: null, seoDescription: " Зрошувач у магазині " }), "Зрошувач у магазині");
+  assert.equal(markupDescription({ descriptionHtml: "", seoDescription: null }), undefined);
+});
+
+test("the kind of a product is the first real word of its name, past any leading code", () => {
+  const { typeWord } = src("features/product/lib/related.ts");
+
+  assert.equal(typeWord("Томат Балконне Диво SeedEra, 0,1 г"), "Томат");
+  assert.equal(typeWord("Контролер поливу Hunter X-Core XC-401-E, 4 зони"), "Контролер");
+  assert.equal(typeWord("1101 Зерно від мишей і пацюків Bross 300гр"), "Зерно");
+  assert.equal(typeWord('8000 "Лінивка з ручкою хром (36 шт)'), "Лінивка");
+  assert.equal(typeWord("5101"), null);
+  assert.equal(typeWord(""), null);
+});
+
+test("related products are the same kind first, then the rest of the category, without the product itself or repeats", () => {
+  const { relatedItems } = src("features/product/lib/related.ts");
+  const product = (id) => ({ id });
+  const sameKind = ["current", "tomato-1", "tomato-2"].map(product);
+  const sameCategory = ["tomato-1", "parsley", "current", "pepper", "carrot", "mustard"].map(product);
+
+  assert.deepEqual(relatedItems(sameKind, sameCategory, "current").map((item) => item.id), ["tomato-1", "tomato-2", "parsley", "pepper", "carrot"]);
+  assert.deepEqual(relatedItems([], sameCategory, "current", 2).map((item) => item.id), ["tomato-1", "parsley"]);
+  assert.deepEqual(relatedItems([], [product("current")], "current"), []);
+});
+
+test("a product that cannot be bought tells the visitor what to ask the shop by phone", () => {
+  const { askLine } = src("features/product/lib/ask.ts");
+
+  assert.equal(askLine({ inStock: false, price: money("130.00") }), "Наявність і строк поставки уточніть телефоном");
+  assert.equal(askLine({ inStock: false, price: money("0.00") }), "Ціну й наявність уточніть телефоном");
+  assert.equal(askLine({ inStock: true, price: money("130.00") }), null);
+});
+
+test("a phone number as shown in the shop becomes a dialable link", () => {
+  const { telHref } = src("features/product/lib/ask.ts");
+
+  assert.equal(telHref("+38 (073) 818-52-22"), "tel:+380738185222");
+});
+
+test("a search that had to guess does not pass for products of the same kind", () => {
+  const { sameKindItems } = src("features/product/lib/related.ts");
+  const items = [{ id: "cucumber" }];
+
+  assert.deepEqual(sameKindItems({ items, approximate: true }), []);
+  assert.deepEqual(sameKindItems({ items, approximate: false }), items);
+  assert.deepEqual(sameKindItems(null), []);
+});
