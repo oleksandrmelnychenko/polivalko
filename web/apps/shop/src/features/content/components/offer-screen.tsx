@@ -3,7 +3,12 @@ import { SellerDetails } from "./seller-details";
 
 export function OfferScreen() {
   return (
-    <InfoPage slug="offer" title="Публічна оферта" lead="Договір купівлі-продажу між продавцем і покупцем інтернет-магазину." layout="compact">
+    <InfoPage
+      slug="offer"
+      title="Публічна оферта"
+      lead="На яких умовах ви купуєте товари?"
+      layout="offer"
+    >
       <SellerDetails />
     </InfoPage>
   );
