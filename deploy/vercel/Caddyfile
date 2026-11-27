@@ -52,6 +52,11 @@
    handle /api/* {
     import api_proxy
    }
+   @health_external {
+    path /health/*
+    not client_ip private_ranges
+   }
+   respond @health_external 404
    handle /health/* {
     header Cache-Control no-store
     import api_proxy
