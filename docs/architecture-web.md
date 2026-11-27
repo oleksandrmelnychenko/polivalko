@@ -6,8 +6,8 @@
 - **консоль** `web/apps/console` — застосунок для працівників на власному піддомені (`CONSOLE_ADDRESS`, локально
   http://console.localhost:8080), маршрути — від кореня хоста за розділами меню (`/`, `/login`, `/sales/orders`,
   `/catalog/products`, `/site/home`, `/settings/shop`, `/system/staff`, …). З 2026-11-05 це односторінковий
-  застосунок на ядрі консолі GBA (`gba_console`); з 2026-11-06 його збирає Next.js (статичний експорт), як вимагає
-  ТЗ (розділ 15);
+  застосунок (SPA) на React Router + Mantine + TanStack Table; з 2026-11-06 його збирає Next.js (статичний експорт),
+  розділ 15;
 - **спільний пакет** `web/packages/shared` (`@polivalko/shared`) — клієнт і типи API, хелпери форматування й підписів,
   іконки й базові стилі. Клієнт, типи й хелпери беруть обидва застосунки, іконки й стилі — лише вітрина.
 
@@ -22,8 +22,8 @@
 а потім перебудовано з нуля як окремий SPA з правами за ключами (розділ 15) — це вже зміна поведінки, а не рефакторинг.
 
 Версії вітрини: Next.js 16 (App Router, `cacheComponents`, `partialPrefetching`), React 19, TypeScript, ESLint 9
-(flat config), npm workspaces (без turbo/pnpm/nx). Перед зміною коду вітрини читайте відповідні розділи
-`web/node_modules/next/dist/docs/` (див. `web/AGENTS.md`). Версії консолі — розділ 15.
+(flat config), npm workspaces (без turbo/pnpm/nx). Документація поточної версії Next.js лежить у
+`web/node_modules/next/dist/docs/`. Версії консолі — розділ 15.
 
 ## 1. Принципи
 
@@ -69,13 +69,9 @@ src/app (маршрути)  ──►  src/features/<фіча> (index.ts | serve
 Циклічних залежностей між фічами немає. Дозволені ребра вітрини (`apps/shop`, фіча → від чого залежить):
 `favorites → customer`; `cart → analytics`; `catalog → cart, favorites`;
 `product → catalog, cart, analytics, favorites`; `home → catalog, services, content`;
-`layout → cart, catalog, services, content, search, customer, assistant`; `search → catalog`; `checkout → cart, analytics, customer`;
+`layout → cart, catalog, services, content, search, customer`; `search → catalog`; `checkout → cart, analytics, customer`;
 `order → payment, analytics`; `account → customer, favorites, catalog, cart, checkout, order, payment`; `customer`,
-`services`, `content`, `payment`, `analytics`, `assistant` — лише від `shared`.
-
-`assistant` володіє плаваючою кнопкою, нативним діалогом, стилями та життєвим циклом 3D-сцени.
-`layout` підключає його через публічний `index.ts`. Three.js імпортується динамічно після відкриття панелі;
-модель завантажується з фіксованого локального шляху. Чату, голосу й серверних API помічника поки немає.
+`services`, `content`, `payment`, `analytics` — лише від `shared`.
 
 Цей список — мапа `edges` в `apps/shop/eslint.config.mjs`: імпорт фічі, якої немає серед залежностей (зокрема
 власного публічного API зсередини фічі), — помилка `npm run lint` (розділ 7).
@@ -87,11 +83,10 @@ web/
 ├─ package.json            workspace-корінь: "workspaces": ["apps/*", "packages/*"], скрипти lint/typecheck/build/api:types
 ├─ package-lock.json       єдиний lock-файл
 ├─ eslint.boundaries.mjs   правила меж для eslint.config.mjs вітрини (консоль має власні, розділ 15.2)
-├─ AGENTS.md               правила Next.js для агентів (next dev пише таку саму копію у вітрину)
 ├─ Dockerfile              спільні етапи deps і build, кінцеві цілі shop (Next standalone) і console (Caddy зі статикою)
 ├─ apps/
 │  ├─ shop/                вітрина (workspace "shop")
-│  │  ├─ package.json  next.config.ts  tsconfig.json  eslint.config.mjs  AGENTS.md
+│  │  ├─ package.json  next.config.ts  tsconfig.json  eslint.config.mjs
 │  │  └─ src/
 │  │     ├─ app/
 │  │     │  ├─ layout.tsx  globals.css  not-found.tsx  robots.ts  sitemap.ts  favicon.ico
@@ -1077,11 +1072,11 @@ API кабінету — `/api/v1/account/*` (опис — `docs/architecture-ba
   масова й поштучна зміна статусу, CSV через `/api/v1/console/orders/export`) — без помилок; на 375 px жодна сторінка
   вітрини й консолі не ширша за екран.
 
-## 15. Консоль на ядрі gba_console (2026-11-05)
+## 15. Односторінкова консоль (SPA) з правами за ключами (2026-11-05)
 
 Next.js-консоль замінено односторінковим застосунком (SPA), спершу на Vite; з 2026-11-06 його знову збирає Next.js,
-але як SPA — статичний експорт без серверного рендерингу (розділ 15.12). Його ядро — каркас, таблиця, фільтри, пейджер,
-модальні вікна, шухляди й перевірка прав — перенесено з консолі GBA (`gba_console`), модель прав — з `gba-server`.
+але як SPA — статичний експорт без серверного рендерингу (розділ 15.12). Його ядро включає каркас, таблицю, фільтри,
+пейджер, модальні вікна, шухляди та модель прав за ключами.
 Сервер для консолі той самий: `/api/v1/console/*`, cookie `pv_console`, CSRF; новими стали лише права за ключами й
 ролі з власним набором прав (`docs/architecture-backend.md`, розділ 5.2). Консоль працює тільки в браузері: серверний
 рендеринг, SEO й кеш Next.js їй не потрібні.
@@ -1369,7 +1364,7 @@ web/apps/console/
 - **Двофакторна перевірка.** `login` повертає `twoFactor: 'required' | 'invalid'` на 401 `auth.two_factor_required` /
   `auth.invalid_two_factor_code`; `LoginPage` тоді показує другий крок: код із застосунку або резервний код
   (`TwoFactorCodeInput`, `autocomplete="one-time-code"`). `TwoFactorModal` (меню облікового запису) веде стан → ключ і
-  QR (бібліотека `qrcode`, як у gba_ecommerce) → код → 10 резервних кодів (скопіювати, завантажити .txt), а з
+  QR (бібліотека `qrcode`) → код → 10 резервних кодів (скопіювати, завантажити .txt), а з
   увімкненою перевіркою — нові резервні коди чи вимкнення з поточним кодом. `StaffUserModal`, коли роль стає
   адміністраторською, бере `useTwoFactorStatus()`: без перевірки — попередження з кнопкою «Налаштувати» (вкладений
   `TwoFactorModal`), з перевіркою — поле «Ваш код підтвердження»; помилки `staff.two_factor_required|invalid`
@@ -1444,8 +1439,8 @@ web/apps/console/
   всередині; колонка, що забирає вільну ширину; скелет при першому завантаженні (`isLoading`) і притемнення під час
   нового запиту (`isFetching`); порожній стан (`emptyText`); горизонтальна прокрутка нижче `minWidth`; серверне
   (`manualSorting`) або клієнтське сортування; `onRowClick` (клік по посиланню, кнопці чи полю в рядку рядок не
-  відкриває); вибір рядків (`selection`, прапорець «усі на сторінці»). З gba свідомо не перенесено перетягування й
-  закріплення колонок, зміну ширини, меню видимості, збережений макет, перемикач щільності й розгортання рядків.
+  відкриває); вибір рядків (`selection`, прапорець «усі на сторінці»). Перетягування й закріплення колонок, зміну ширини,
+  меню видимості, збережений макет, перемикач щільності й розгортання рядків свідомо не додавали.
 - **Стан в URL.** `features/orders/lib/useOrdersState.ts` і `orderFilters.ts` читають і пишуть `q`, `status`,
   `paymentStatus`, `delivery`, `from`, `to`, `sort`, `page`, `pageSize` через `useSearchParams` (`replace`): типові
   значення в адресу не пишуться, зміна фільтра скидає сторінку. Вибір рядків прив'язаний до адреси й скидається з
@@ -1562,7 +1557,7 @@ Mantine) імпортує кореневий `app/layout.tsx`, тож він і�
 ### 15.12. Збірка на Next.js (2026-11-06)
 
 ТЗ вимагає Next.js і React для вебмагазину й адміністративного інтерфейсу, тому збирач консолі змінено з Vite на
-Next.js 16.4. Застосунок лишився односторінковим (SPA) з тим самим ядром gba: React Router, Mantine, TanStack Table,
+Next.js 16.4. Застосунок лишився односторінковим (SPA) з тим самим ядром: React Router, Mantine, TanStack Table,
 реєстр маршрутів, фічі й права. Серверного рендерингу консоль не має. Next.js будує її як статичний експорт, і Caddy
 віддає його так само, як раніше віддавав `dist/`.
 
@@ -2238,7 +2233,4 @@ Checkout передає UUID і ревізію кошика. Результат 
 - Порівняння групує товари за категорією та заповненим типом. Ціна й наявність розташовані в таблиці; кнопки купівлі в ній немає. Круглі кнопки мають зелені рамку й іконку після додавання. Компактний тост справа вгорі показується 2 секунди з анімаціями появи та зникнення.
 - Оформлення підтримує окремого отримувача й коментар. Контакти отримувача передаються в API, зберігаються, показуються в консолі й потрапляють в експорт.
 - Послуги ведуть на форму контактів із вибраним напрямком. Адреса, графік, телефони й соцмережі беруться з налаштувань консолі.
-- Блог вимкнено: маршрути повертають 404, посилання та записи sitemap не публікуються.
 - Спільні панелі консолі мають зовнішні поля й проміжки 8 px та внутрішні відступи карток 12 px.
-
-Деталі: [storefront-design.md](storefront-design.md), [storefront-audit-2026-11-19.md](storefront-audit-2026-11-19.md).

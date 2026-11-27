@@ -130,14 +130,23 @@ internal sealed class CatalogImporter(
     public async Task<CatalogImportResult> ApplyPriceStockAsync(IReadOnlyList<PriceStockRecord> records, CancellationToken ct)
     {
         await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
-        await reservations.LockAsync(await db.Set<ProductStock>().Select(s => s.ProductId).ToArrayAsync(ct), ct);
         var errors = new List<SyncError>();
         var ids = records.Select(r => r.NavkoloId).Distinct().ToList();
-        var products = await db.Set<Product>()
-            .Include(p => p.Price)
-            .Include(p => p.Stock)
-            .Where(p => ids.Contains(p.NavkoloId))
-            .ToDictionaryAsync(p => p.NavkoloId, ct);
+        var affectedProductIds = ids.Count == 0
+            ? Array.Empty<Guid>()
+            : await db.Set<Product>()
+                .AsNoTracking()
+                .Where(p => ids.Contains(p.NavkoloId))
+                .Select(p => p.Id)
+                .ToArrayAsync(ct);
+        await reservations.LockAsync(affectedProductIds, ct);
+        var products = affectedProductIds.Length == 0
+            ? new Dictionary<string, Product>()
+            : await db.Set<Product>()
+                .Include(p => p.Price)
+                .Include(p => p.Stock)
+                .Where(p => affectedProductIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.NavkoloId, ct);
 
         var now = time.GetUtcNow();
         int updated = 0, unchanged = 0;
