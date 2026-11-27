@@ -13,14 +13,22 @@
  }
 }
 :{$PORT:8080} {
- header X-Content-Type-Options nosniff
- header Referrer-Policy strict-origin-when-cross-origin
+ header {
+  ?X-Content-Type-Options nosniff
+  ?Referrer-Policy strict-origin-when-cross-origin
+  -Server
+ }
  @console host console.poli-valko.com
  handle @console {
   @outside not client_ip {$CONSOLE_ALLOWED_IPS}
   route {
    respond @outside 403
-   header X-Robots-Tag "noindex, nofollow"
+   header {
+    X-Robots-Tag "noindex, nofollow"
+    X-Frame-Options DENY
+    Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+    Permissions-Policy "camera=(), microphone=(), geolocation=()"
+   }
    handle /api/* {
     import api_proxy
    }
@@ -32,9 +40,15 @@
   }
  }
  handle {
+  header {
+   ?X-Frame-Options SAMEORIGIN
+   ?Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+   ?Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(self)"
+  }
   route {
    respond /internal/* 404
-   respond /api/v1/console/* 404
+   @console_api path /api/v1/console /api/v1/console/*
+   respond @console_api 404
    handle /api/* {
     import api_proxy
    }
