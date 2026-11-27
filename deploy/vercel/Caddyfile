@@ -54,7 +54,8 @@
    }
    handle @home_document {
     header {
-     Vercel-CDN-Cache-Control "no-store"
+     # The page shows the storefront mode, banners and pinned products: staff are promised changes within a minute.
+     Vercel-CDN-Cache-Control "public, s-maxage=30, stale-while-revalidate=30"
      match {
       status 200
       header Content-Type text/html*
