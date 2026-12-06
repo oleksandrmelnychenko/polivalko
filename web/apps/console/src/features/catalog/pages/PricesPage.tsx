@@ -1,0 +1,1221 @@
+import {
+  ActionIcon,
+  Alert,
+  Badge,
+  Button,
+  Checkbox,
+  Group,
+  Progress,
+  Select,
+  Skeleton,
+  Stack,
+  Text,
+  TextInput,
+  Tooltip,
+} from '@mantine/core'
+import { formatMoney } from '@polivalko/shared/lib/format'
+import {
+  IconAlertTriangle,
+  IconArrowBackUp,
+  IconCheck,
+  IconFilterOff,
+  IconListCheck,
+  IconPercentage,
+  IconRotate2,
+  IconSearch,
+  IconX,
+} from '@tabler/icons-react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
+import type { components } from '@polivalko/shared/api/schema'
+import { withCsrf } from '@/shared/api/csrf'
+import { NETWORK_ERROR, fieldErrors, problemMessage } from '@/shared/api/problem'
+import { useApiQuery } from '@/shared/api/useApiQuery'
+import { AppModal, AppModalFooter } from '@/shared/ui/AppModal'
+import { FilterBar } from '@/shared/ui/FilterBar'
+import { ListPage, ListPageBody } from '@/shared/ui/ListPage'
+import { PageHeader } from '@/shared/ui/PageHeader'
+import { Paginator } from '@/shared/ui/paginator/Paginator'
+import { normalizePageSize } from '@/shared/ui/paginator/pageSize'
+import { notifyError, notifyInfo, notifySuccess } from '@/shared/ui/notify'
+import {
+  adjustProductPrices,
+  getCategories,
+  getProduct,
+  getProducts,
+  type ProductRow,
+  type ProductsQuery,
+} from '../api/catalogApi'
+import { getBrands } from '../api/dictionariesApi'
+import { consoleCategoryOptions } from '../lib/categoryTree'
+import {
+  computeFormulaPrice,
+  computeMarginMetrics,
+  diffPercent,
+  evaluatePriceRisks,
+  extractPriceConflicts,
+  formatPriceInput,
+  parsePriceInput,
+  parseSignedDecimal,
+  type BulkPriceMode,
+  type ComparePriceAction,
+  type PriceRisk,
+  type PriceRoundingMode,
+} from '../lib/priceAdjustment'
+import { productHref, productName } from '../lib/productFilters'
+import './prices-page.css'
+
+type AdjustChange = components['schemas']['AdjustUpstreamPriceChange']
+
+type RowDraft = {
+  priceInput: string
+  oldPriceMode: 'unchanged' | 'set' | 'clear'
+  oldPriceInput: string
+}
+
+type PendingEntry = {
+  snapshot: ProductRow
+  draft: RowDraft
+}
+
+type RiskConfirmationItem = {
+  id: string
+  sku: string
+  name: string
+  currentPrice: number
+  nextPrice: number
+  risks: PriceRisk[]
+}
+
+const countFormat = new Intl.NumberFormat('uk-UA')
+const qtyFormat = new Intl.NumberFormat('uk-UA', { maximumFractionDigits: 3 })
+const signedMoneyFormat = new Intl.NumberFormat('uk-UA', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  signDisplay: 'always',
+})
+const signedPctFormat = new Intl.NumberFormat('uk-UA', {
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 1,
+  signDisplay: 'always',
+})
+
+const BULK_MODE_OPTIONS: { value: BulkPriceMode; label: string }[] = [
+  { value: 'percent', label: 'Змінити на %' },
+  { value: 'delta', label: 'Додати / відняти, грн' },
+  { value: 'fixed', label: 'Фіксована ціна, грн' },
+  { value: 'markup_cost', label: 'Націнка % до закупки' },
+  { value: 'margin_cost', label: 'Цільова маржа %' },
+]
+
+const ROUNDING_OPTIONS: { value: PriceRoundingMode; label: string }[] = [
+  { value: 'none', label: 'Без округлення' },
+  { value: 'int', label: 'До цілих (1 грн)' },
+  { value: '5', label: 'До 5 грн' },
+  { value: '10', label: 'До 10 грн' },
+  { value: '9', label: 'До ...9 (199, 249)' },
+]
+
+const COMPARE_OPTIONS: { value: ComparePriceAction; label: string }[] = [
+  { value: 'keep', label: 'Стару ціну не чіпати' },
+  { value: 'set_current_as_old', label: 'Поточну зробити перекресленою' },
+  { value: 'clear_old', label: 'Прибрати перекреслену ціну' },
+]
+
+const STOCK_OPTIONS = [
+  { value: 'all', label: 'Будь-який залишок' },
+  { value: 'in', label: 'У наявності (> 0)' },
+  { value: 'out', label: 'Немає в наявності (0)' },
+]
+
+const PRICE_FILTER_OPTIONS = [
+  { value: 'all', label: 'Усі ціни' },
+  { value: 'zero', label: 'Ціна 0 ₴' },
+  { value: 'sale', label: 'Зі знижкою' },
+  { value: 'below_cost', label: 'Нижче закупки' },
+]
+
+function rowCurrentPrice(row: ProductRow): number {
+  const num = Number(String(row.price.value).replace(',', '.'))
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : 0
+}
+
+function rowCurrentOldPrice(row: ProductRow): number | null {
+  if (!row.oldPrice) return null
+  const num = Number(String(row.oldPrice.value).replace(',', '.'))
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : null
+}
+
+function rowLastPurchasePrice(row: ProductRow): number | null {
+  if (!row.lastPurchasePrice) return null
+  const num = Number(String(row.lastPurchasePrice.value).replace(',', '.'))
+  return Number.isFinite(num) && num > 0 ? Math.round(num * 100) / 100 : null
+}
+
+function isRowModified(row: ProductRow, draft: RowDraft | undefined): boolean {
+  if (!draft) return false
+  const parsed = parsePriceInput(draft.priceInput)
+  const current = rowCurrentPrice(row)
+  const currentOld = rowCurrentOldPrice(row)
+  const priceChanged = parsed === null ? draft.priceInput.trim() !== formatPriceInput(current) : parsed !== current
+  if (priceChanged) return true
+  if (draft.oldPriceMode === 'clear') return currentOld !== null || row.oldPrice === undefined
+  if (draft.oldPriceMode === 'set') {
+    const parsedOld = parsePriceInput(draft.oldPriceInput)
+    return parsedOld === null || parsedOld !== currentOld
+  }
+  return false
+}
+
+function isDraftValid(draft: RowDraft): boolean {
+  if (parsePriceInput(draft.priceInput) === null) return false
+  if (draft.oldPriceMode === 'set' && parsePriceInput(draft.oldPriceInput) === null) return false
+  return true
+}
+
+function resolveNextOldPrice(row: ProductRow, draft: RowDraft): number | null {
+  if (draft.oldPriceMode === 'clear') return null
+  if (draft.oldPriceMode === 'set') return parsePriceInput(draft.oldPriceInput)
+  return rowCurrentOldPrice(row)
+}
+
+export function PricesPage() {
+  const [params, setParams] = useSearchParams()
+  const q = params.get('q') ?? ''
+  const categoryId = params.get('categoryId') ?? ''
+  const brand = params.get('brand') ?? ''
+  const stockFilter = params.get('stock') ?? 'all'
+  const priceFilter = params.get('price') ?? 'all'
+  const pageNum = Math.max(1, Number(params.get('page')) || 1)
+  const pageSize = normalizePageSize(params.get('pageSize') ?? 40)
+
+  const [searchInput, setSearchInput] = useState(q)
+  const [showChangedOnlyRaw, setShowChangedOnly] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [pending, setPending] = useState<Record<string, PendingEntry>>({})
+  const [undoSnapshot, setUndoSnapshot] = useState<Record<string, PendingEntry> | null>(null)
+  const [conflictsById, setConflictsById] = useState<Record<string, string>>({})
+
+  // Bulk formula controls
+  const [bulkMode, setBulkMode] = useState<BulkPriceMode>('percent')
+  const [bulkValue, setBulkValue] = useState('')
+  const [rounding, setRounding] = useState<PriceRoundingMode>('int')
+  const [compareAction, setCompareAction] = useState<ComparePriceAction>('keep')
+
+  // Save state & mutex
+  const [saving, setSaving] = useState(false)
+  const [saveProgress, setSaveProgress] = useState<{ done: number; total: number } | null>(null)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [riskModalItems, setRiskModalItems] = useState<RiskConfirmationItem[] | null>(null)
+  const submitting = useRef(false)
+  const priceInputRefs = useRef<Map<string, HTMLInputElement>>(new Map())
+
+  const query = useMemo<ProductsQuery>(() => {
+    const next: ProductsQuery = {
+      page: pageNum,
+      pageSize,
+      archived: false,
+    }
+    if (q.trim()) next.q = q.trim()
+    if (categoryId) next.categoryId = categoryId
+    if (brand) next.brand = brand
+    if (stockFilter === 'in' || stockFilter === 'out') next.stock = stockFilter
+    if (priceFilter === 'zero' || priceFilter === 'sale' || priceFilter === 'below_cost') next.price = priceFilter
+    return next
+  }, [brand, categoryId, pageNum, pageSize, priceFilter, q, stockFilter])
+
+  const productsQuery = useApiQuery(`catalog-prices:${JSON.stringify(query)}`, () => getProducts(query), {
+    keepPrevious: true,
+  })
+  const categoriesQuery = useApiQuery('catalog-categories', () => getCategories())
+  const brandsQuery = useApiQuery('catalog-brands', () => getBrands())
+
+  const categoryOptions = useMemo(() => consoleCategoryOptions(categoriesQuery.data ?? []), [categoriesQuery.data])
+  const brandOptions = useMemo(
+    () =>
+      (brandsQuery.data ?? [])
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name, 'uk'))
+        .map((item) => ({ value: item.name, label: item.name })),
+    [brandsQuery.data],
+  )
+
+  const page = productsQuery.data
+  const serverRows = useMemo(
+    () => (productsQuery.status === 'error' || productsQuery.status === 'forbidden' ? [] : (page?.items ?? [])),
+    [page, productsQuery.status],
+  )
+
+  const allPendingEntries = useMemo(() => Object.values(pending), [pending])
+  const totalDirtyCount = allPendingEntries.length
+  const showChangedOnly = showChangedOnlyRaw && totalDirtyCount > 0
+
+  const invalidPendingCount = useMemo(
+    () => allPendingEntries.filter((entry) => !isDraftValid(entry.draft)).length,
+    [allPendingEntries],
+  )
+
+  const conflictCount = Object.keys(conflictsById).length
+
+  // Warn before leaving tab with unsaved changes
+  useEffect(() => {
+    if (totalDirtyCount === 0) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [totalDirtyCount])
+
+  const displayedRows = useMemo(() => {
+    if (showChangedOnly) {
+      return allPendingEntries
+        .map((entry) => entry.snapshot)
+        .sort((a, b) => productName(a).localeCompare(productName(b), 'uk'))
+    }
+    return serverRows
+  }, [allPendingEntries, serverRows, showChangedOnly])
+
+  function updateParams(patch: Record<string, string | number | null>) {
+    const next = new URLSearchParams(params)
+    for (const [key, value] of Object.entries(patch)) {
+      if (
+        value === null ||
+        value === '' ||
+        (key === 'page' && value === 1) ||
+        (key === 'stock' && value === 'all') ||
+        (key === 'price' && value === 'all')
+      ) {
+        next.delete(key)
+      } else {
+        next.set(key, String(value))
+      }
+    }
+    setSelected(new Set())
+    setParams(next)
+  }
+
+  function resetFilters() {
+    setSearchInput('')
+    setSelected(new Set())
+    setShowChangedOnly(false)
+    setParams(new URLSearchParams())
+  }
+
+  const hasFilters = Boolean(q || categoryId || brand || stockFilter !== 'all' || priceFilter !== 'all')
+
+  const visibleSelectedCount = useMemo(
+    () => displayedRows.reduce((acc, row) => acc + (selected.has(row.id) ? 1 : 0), 0),
+    [displayedRows, selected],
+  )
+  const allVisibleSelected = displayedRows.length > 0 && visibleSelectedCount === displayedRows.length
+
+  function toggleAllVisible() {
+    if (allVisibleSelected) {
+      setSelected(new Set())
+    } else {
+      setSelected(new Set(displayedRows.map((row) => row.id)))
+    }
+  }
+
+  function toggleRow(id: string) {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function baseDraftFor(row: ProductRow, currentMap: Record<string, PendingEntry>): RowDraft {
+    return (
+      currentMap[row.id]?.draft ?? {
+        priceInput: formatPriceInput(rowCurrentPrice(row)),
+        oldPriceMode: 'unchanged',
+        oldPriceInput: '',
+      }
+    )
+  }
+
+  function updateDraft(row: ProductRow, transform: (draft: RowDraft) => RowDraft) {
+    if (totalDirtyCount === 0) setShowChangedOnly(false)
+    setSaveError(null)
+    setUndoSnapshot(null)
+    setConflictsById((prev) => {
+      if (!(row.id in prev)) return prev
+      const next = { ...prev }
+      delete next[row.id]
+      return next
+    })
+    setPending((prev) => {
+      const snapshot = prev[row.id]?.snapshot ?? row
+      const nextDraft = transform(baseDraftFor(snapshot, prev))
+      if (!isRowModified(snapshot, nextDraft)) {
+        const rest = { ...prev }
+        delete rest[row.id]
+        return rest
+      }
+      return { ...prev, [row.id]: { snapshot, draft: nextDraft } }
+    })
+  }
+
+  function setRowPrice(row: ProductRow, value: string) {
+    updateDraft(row, (base) => ({ ...base, priceInput: value }))
+  }
+
+  function setRowOldPrice(row: ProductRow, value: string) {
+    const trimmed = value.trim()
+    updateDraft(row, (base) =>
+      trimmed ? { ...base, oldPriceMode: 'set', oldPriceInput: value } : { ...base, oldPriceMode: 'unchanged', oldPriceInput: '' },
+    )
+  }
+
+  function toggleClearOldPrice(row: ProductRow) {
+    updateDraft(row, (base) =>
+      base.oldPriceMode === 'clear'
+        ? { ...base, oldPriceMode: 'unchanged', oldPriceInput: '' }
+        : { ...base, oldPriceMode: 'clear', oldPriceInput: '' },
+    )
+  }
+
+  function resetRow(id: string) {
+    setUndoSnapshot(null)
+    setConflictsById((prev) => {
+      if (!(id in prev)) return prev
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+    setPending((prev) => {
+      const rest = { ...prev }
+      delete rest[id]
+      return rest
+    })
+  }
+
+  function discardAll() {
+    setPending({})
+    setUndoSnapshot(null)
+    setConflictsById({})
+    setSaveError(null)
+    setShowChangedOnly(false)
+  }
+
+  function resolveConflictsAndReload() {
+    const conflictIds = new Set(Object.keys(conflictsById))
+    if (conflictIds.size === 0) return
+    setPending((prev) => {
+      const next = { ...prev }
+      for (const id of conflictIds) delete next[id]
+      return next
+    })
+    setConflictsById({})
+    setSaveError(null)
+    productsQuery.reload()
+    notifyInfo(`Скинуто ${countFormat.format(conflictIds.size)} конфліктних рядків і оновлено таблицю.`)
+  }
+
+  function handlePriceKeyDown(index: number, rowId: string, event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      resetRow(rowId)
+      return
+    }
+    if (event.key === 'Enter' || event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const nextIndex = event.key === 'ArrowUp' ? index - 1 : index + 1
+      const targetRow = displayedRows[nextIndex]
+      if (!targetRow) return
+      const input = priceInputRefs.current.get(targetRow.id)
+      if (input) {
+        input.focus()
+        input.select()
+      }
+    }
+  }
+
+  const parsedBulkValue = parseSignedDecimal(bulkValue)
+  const bulkValueValid =
+    parsedBulkValue !== null &&
+    (bulkMode === 'fixed'
+      ? parsedBulkValue >= 0
+      : bulkMode === 'margin_cost'
+        ? parsedBulkValue >= 0 && parsedBulkValue < 99
+        : bulkMode === 'markup_cost'
+          ? parsedBulkValue >= -100
+          : true)
+  const canApplyFormula = displayedRows.length > 0 && (bulkValueValid || compareAction !== 'keep')
+
+  function applyFormula() {
+    if (!canApplyFormula) return
+    if (totalDirtyCount === 0) setShowChangedOnly(false)
+    setSaveError(null)
+    setUndoSnapshot({ ...pending })
+    const targets = visibleSelectedCount > 0 ? displayedRows.filter((row) => selected.has(row.id)) : displayedRows
+    let touched = 0
+    let skippedNoCost = 0
+    const next = { ...pending }
+    for (const row of targets) {
+      const snapshot = next[row.id]?.snapshot ?? row
+      const current = rowCurrentPrice(snapshot)
+      const lastCost = rowLastPurchasePrice(snapshot)
+      const base = baseDraftFor(snapshot, next)
+      let nextPrice: number
+      if (bulkValueValid && parsedBulkValue !== null) {
+        const computed = computeFormulaPrice(current, lastCost, bulkMode, parsedBulkValue, rounding)
+        if (computed === null) {
+          skippedNoCost++
+          continue
+        }
+        nextPrice = computed
+      } else {
+        nextPrice = parsePriceInput(base.priceInput) ?? current
+      }
+
+      let oldPriceMode = base.oldPriceMode
+      let oldPriceInput = base.oldPriceInput
+      if (compareAction === 'set_current_as_old') {
+        if (current > nextPrice) {
+          oldPriceMode = 'set'
+          oldPriceInput = formatPriceInput(current)
+        }
+      } else if (compareAction === 'clear_old') {
+        oldPriceMode = 'clear'
+        oldPriceInput = ''
+      }
+
+      const candidate: RowDraft = {
+        priceInput: formatPriceInput(nextPrice),
+        oldPriceMode,
+        oldPriceInput,
+      }
+      if (isRowModified(snapshot, candidate)) {
+        next[row.id] = { snapshot, draft: candidate }
+        touched++
+      } else {
+        delete next[row.id]
+      }
+    }
+    setPending(next)
+    const skippedNote =
+      skippedNoCost > 0 ? ` (${countFormat.format(skippedNoCost)} пропущено — немає закупівельної ціни)` : ''
+    notifyInfo(
+      `Формулу застосовано до ${countFormat.format(touched)} товарів у чернетці${skippedNote}. Перевірте й натисніть «Зберегти».`,
+    )
+  }
+
+  function undoLastFormula() {
+    if (!undoSnapshot) return
+    setPending(undoSnapshot)
+    setUndoSnapshot(null)
+    setSaveError(null)
+    notifyInfo('Останню масову формулу скасовано.')
+  }
+
+  function requestSave() {
+    if (submitting.current || totalDirtyCount === 0 || invalidPendingCount > 0) return
+
+    const risky: RiskConfirmationItem[] = []
+    for (const entry of allPendingEntries) {
+      const current = rowCurrentPrice(entry.snapshot)
+      const nextPrice = parsePriceInput(entry.draft.priceInput)
+      if (nextPrice === null) continue
+      const nextOld = resolveNextOldPrice(entry.snapshot, entry.draft)
+      const lastCost = rowLastPurchasePrice(entry.snapshot)
+      const risks = evaluatePriceRisks(current, nextPrice, nextOld, lastCost)
+      if (risks.length > 0) {
+        risky.push({
+          id: entry.snapshot.id,
+          sku: entry.snapshot.sku,
+          name: productName(entry.snapshot),
+          currentPrice: current,
+          nextPrice,
+          risks,
+        })
+      }
+    }
+
+    if (risky.length > 0) {
+      setRiskModalItems(risky)
+      return
+    }
+
+    void executeSave()
+  }
+
+  async function executeSave() {
+    if (submitting.current || allPendingEntries.length === 0 || invalidPendingCount > 0) return
+    submitting.current = true
+    setRiskModalItems(null)
+    setSaving(true)
+    setSaveError(null)
+    setConflictsById({})
+
+    try {
+      const entries = [...allPendingEntries]
+      const fallbackNeeded = entries.filter((e) => !e.snapshot.priceUpdatedAt)
+      const fallbackDetails = new Map<string, components['schemas']['ConsoleProductDto']>()
+      const preflightConflicts: Record<string, string> = {}
+
+      // Rolling-deploy fallback only if list endpoint hasn't returned priceUpdatedAt yet
+      for (let i = 0; i < fallbackNeeded.length; i += 8) {
+        const batch = fallbackNeeded.slice(i, i + 8)
+        const results = await Promise.all(batch.map((entry) => getProduct(entry.snapshot.id, 'no-store')))
+        for (let j = 0; j < batch.length; j++) {
+          const entry = batch[j]!
+          const detail = results[j]?.data
+          if (!detail || detail.isArchived) {
+            preflightConflicts[entry.snapshot.id] = detail?.isArchived ? 'Товар перенесено в архів' : 'Товар не знайдено'
+            continue
+          }
+          const serverPrice = Math.round(Number(String(detail.navkolo.price.value).replace(',', '.')) * 100) / 100
+          if (serverPrice !== rowCurrentPrice(entry.snapshot)) {
+            preflightConflicts[entry.snapshot.id] = `Ціну вже змінив інший користувач (${formatMoney(detail.navkolo.price)})`
+            continue
+          }
+          fallbackDetails.set(entry.snapshot.id, detail)
+        }
+      }
+
+      if (Object.keys(preflightConflicts).length > 0) {
+        setConflictsById(preflightConflicts)
+        setSaveError(`Виявлено конфлікти у ${Object.keys(preflightConflicts).length} товарах — вони підсвічені червоним.`)
+        return
+      }
+
+      const prepared: { id: string; change: AdjustChange }[] = []
+      const noopIds: string[] = []
+
+      for (const entry of entries) {
+        const newPrice = parsePriceInput(entry.draft.priceInput)
+        if (newPrice === null) continue
+
+        const detail = fallbackDetails.get(entry.snapshot.id)
+        const expectedSku = detail ? detail.navkolo.sku : entry.snapshot.sku
+        const expectedPrice = detail
+          ? Math.round(Number(String(detail.navkolo.price.value).replace(',', '.')) * 100) / 100
+          : rowCurrentPrice(entry.snapshot)
+        const expectedOldPrice = detail
+          ? detail.navkolo.oldPrice
+            ? Math.round(Number(String(detail.navkolo.oldPrice.value).replace(',', '.')) * 100) / 100
+            : null
+          : rowCurrentOldPrice(entry.snapshot)
+        const expectedPriceUpdatedAt = detail ? detail.navkolo.priceUpdatedAt : entry.snapshot.priceUpdatedAt!
+
+        let replaceOldPrice = false
+        let oldPrice: number | null = null
+        if (entry.draft.oldPriceMode === 'set') {
+          replaceOldPrice = true
+          oldPrice = parsePriceInput(entry.draft.oldPriceInput)
+        } else if (entry.draft.oldPriceMode === 'clear') {
+          replaceOldPrice = true
+          oldPrice = null
+        } else if (expectedOldPrice !== null && (expectedOldPrice > expectedPrice) !== (expectedOldPrice > newPrice)) {
+          replaceOldPrice = true
+          oldPrice = expectedOldPrice > newPrice ? expectedOldPrice : null
+        }
+
+        if (newPrice === expectedPrice && (!replaceOldPrice || oldPrice === expectedOldPrice)) {
+          noopIds.push(entry.snapshot.id)
+          continue
+        }
+
+        prepared.push({
+          id: entry.snapshot.id,
+          change: {
+            productId: entry.snapshot.id,
+            expectedSku,
+            expectedPrice,
+            expectedOldPrice,
+            expectedPriceUpdatedAt,
+            price: newPrice,
+            replaceOldPrice,
+            oldPrice,
+          },
+        })
+      }
+
+      if (noopIds.length > 0 && prepared.length === 0) {
+        discardAll()
+        notifyInfo('Змін цін немає.')
+        return
+      }
+
+      const chunkSize = 200
+      const totalChunks = Math.ceil(prepared.length / chunkSize)
+      let updatedTotal = 0
+      const committedIds = new Set<string>(noopIds)
+
+      for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+        setSaveProgress({ done: chunkIdx, total: totalChunks })
+        const slice = prepared.slice(chunkIdx * chunkSize, (chunkIdx + 1) * chunkSize)
+        const result = await withCsrf((headers) =>
+          adjustProductPrices(
+            headers,
+            slice.map((s) => s.change),
+          ),
+        )
+
+        if (!result.response.ok || !result.data) {
+          // Clear any earlier chunks that already committed cleanly so retry is idempotent
+          if (committedIds.size > 0) {
+            setPending((prev) => {
+              const next = { ...prev }
+              for (const id of committedIds) delete next[id]
+              return next
+            })
+            productsQuery.reload()
+          }
+
+          if (result.response.status === 409) {
+            const parsedConflicts = extractPriceConflicts(result.error)
+            if (Object.keys(parsedConflicts).length > 0) {
+              setConflictsById(parsedConflicts)
+              setSaveError(
+                `Конфлікт у ${Object.keys(parsedConflicts).length} товарах (ціну або статус змінено паралельно). Конфліктні рядки підсвічені червоним.`,
+              )
+            } else {
+              setSaveError('Конфлікт оновлення: ціну або акцію змінили паралельно. Оновіть таблицю й повторіть.')
+            }
+          } else {
+            setSaveError(fieldErrors(result.error).changes ?? problemMessage(result.error, 'Не вдалося зберегти ціни.'))
+          }
+          return
+        }
+
+        updatedTotal += result.data.updated
+        for (const item of slice) committedIds.add(item.id)
+      }
+
+      setPending((prev) => {
+        const next = { ...prev }
+        for (const id of committedIds) delete next[id]
+        return next
+      })
+      setShowChangedOnly(false)
+      setUndoSnapshot(null)
+      setSelected(new Set())
+      productsQuery.reload()
+      notifySuccess(`Оновлено ціни: ${countFormat.format(updatedTotal)} товарів`)
+    } catch {
+      setSaveError(NETWORK_ERROR)
+      notifyError(NETWORK_ERROR)
+    } finally {
+      submitting.current = false
+      setSaving(false)
+      setSaveProgress(null)
+    }
+  }
+
+  return (
+    <ListPage className="catalog-products-page">
+      <PageHeader
+        title="Коригування цін"
+        actions={
+          <>
+            {totalDirtyCount > 0 ? (
+              <Button
+                variant={showChangedOnly ? 'filled' : 'light'}
+                leftSection={<IconListCheck size={16} />}
+                disabled={saving}
+                onClick={() => setShowChangedOnly(!showChangedOnly)}
+              >
+                Лише змінені ({totalDirtyCount})
+              </Button>
+            ) : null}
+            {totalDirtyCount > 0 ? (
+              <Button variant="default" leftSection={<IconRotate2 size={16} />} disabled={saving} onClick={discardAll}>
+                Скасувати ({totalDirtyCount})
+              </Button>
+            ) : null}
+            <Button
+              leftSection={<IconCheck size={16} />}
+              loading={saving}
+              disabled={totalDirtyCount === 0 || invalidPendingCount > 0}
+              onClick={requestSave}
+            >
+              Зберегти зміни{totalDirtyCount > 0 ? ` (${totalDirtyCount})` : ''}
+            </Button>
+          </>
+        }
+      />
+
+      <FilterBar
+        actions={
+          <>
+            {page && !showChangedOnly ? (
+              <span className="app-filter-summary">Товарів: {countFormat.format(page.totalItems)}</span>
+            ) : showChangedOnly ? (
+              <span className="app-filter-summary">У чернетці: {countFormat.format(totalDirtyCount)}</span>
+            ) : null}
+            {!showChangedOnly ? (
+              <Paginator
+                page={pageNum}
+                pageSize={pageSize}
+                totalPages={page?.totalPages}
+                isLoading={productsQuery.isFetching}
+                onPageChange={(next) => updateParams({ page: next })}
+                onPageSizeChange={(size) => updateParams({ pageSize: size, page: 1 })}
+                onRefresh={productsQuery.reload}
+              />
+            ) : null}
+          </>
+        }
+      >
+        <TextInput
+          aria-label="Пошук товару"
+          placeholder="Пошук за назвою або артикулом"
+          leftSection={<IconSearch size={15} />}
+          value={searchInput}
+          w={235}
+          disabled={showChangedOnly}
+          onChange={(e) => setSearchInput(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') updateParams({ q: searchInput.trim(), page: 1 })
+          }}
+          rightSection={
+            searchInput ? (
+              <ActionIcon
+                size="sm"
+                variant="subtle"
+                color="gray"
+                aria-label="Очистити пошук"
+                onClick={() => {
+                  setSearchInput('')
+                  updateParams({ q: null, page: 1 })
+                }}
+              >
+                <IconX size={14} />
+              </ActionIcon>
+            ) : null
+          }
+        />
+        <Select
+          aria-label="Категорія"
+          placeholder="Усі категорії"
+          data={categoryOptions}
+          value={categoryId || null}
+          searchable
+          clearable
+          disabled={showChangedOnly}
+          w={210}
+          onChange={(val) => updateParams({ categoryId: val, page: 1 })}
+        />
+        <Select
+          aria-label="Бренд"
+          placeholder="Усі бренди"
+          data={brandOptions}
+          value={brand || null}
+          searchable
+          clearable
+          disabled={showChangedOnly}
+          w={160}
+          onChange={(val) => updateParams({ brand: val, page: 1 })}
+        />
+        <Select
+          aria-label="Наявність"
+          data={STOCK_OPTIONS}
+          value={stockFilter}
+          disabled={showChangedOnly}
+          w={175}
+          onChange={(val) => updateParams({ stock: val ?? 'all', page: 1 })}
+        />
+        <Select
+          aria-label="Фільтр ціни"
+          data={PRICE_FILTER_OPTIONS}
+          value={priceFilter}
+          disabled={showChangedOnly}
+          w={165}
+          onChange={(val) => updateParams({ price: val ?? 'all', page: 1 })}
+        />
+        {hasFilters || showChangedOnly ? (
+          <Button variant="subtle" color="gray" leftSection={<IconFilterOff size={15} />} onClick={resetFilters}>
+            Скинути
+          </Button>
+        ) : null}
+      </FilterBar>
+
+      <div className="prices-formula-bar" role="region" aria-label="Масове коригування цін">
+        <span className="prices-formula-target">
+          {visibleSelectedCount > 0
+            ? `Вибрано: ${visibleSelectedCount}`
+            : showChangedOnly
+              ? `Усі змінені: ${displayedRows.length}`
+              : `Уся сторінка: ${displayedRows.length}`}
+        </span>
+        <Select
+          label="Дія"
+          size="xs"
+          w={195}
+          data={BULK_MODE_OPTIONS}
+          value={bulkMode}
+          onChange={(v) => setBulkMode((v as BulkPriceMode) ?? 'percent')}
+        />
+        <TextInput
+          label={
+            bulkMode === 'percent'
+              ? 'Відсоток (напр. 10 або -15)'
+              : bulkMode === 'delta'
+                ? 'Сума, грн (напр. 25 або -10)'
+                : bulkMode === 'markup_cost'
+                  ? 'Націнка до закупки, %'
+                  : bulkMode === 'margin_cost'
+                    ? 'Цільова маржа, % (0–98)'
+                    : 'Нова ціна, грн'
+          }
+          size="xs"
+          w={195}
+          inputMode="decimal"
+          placeholder={
+            bulkMode === 'percent'
+              ? '+10'
+              : bulkMode === 'markup_cost'
+                ? '40'
+                : bulkMode === 'margin_cost'
+                  ? '30'
+                  : '100'
+          }
+          value={bulkValue}
+          onChange={(e) => setBulkValue(e.currentTarget.value)}
+        />
+        <Select
+          label="Округлення"
+          size="xs"
+          w={165}
+          data={ROUNDING_OPTIONS}
+          value={rounding}
+          onChange={(v) => setRounding((v as PriceRoundingMode) ?? 'none')}
+        />
+        <Select
+          label="Перекреслена ціна"
+          size="xs"
+          w={215}
+          data={COMPARE_OPTIONS}
+          value={compareAction}
+          onChange={(v) => setCompareAction((v as ComparePriceAction) ?? 'keep')}
+        />
+        <Button
+          size="xs"
+          h={30}
+          variant="light"
+          leftSection={<IconPercentage size={14} />}
+          disabled={!canApplyFormula || saving}
+          onClick={applyFormula}
+        >
+          Застосувати в таблицю
+        </Button>
+        {undoSnapshot ? (
+          <Button
+            size="xs"
+            h={30}
+            variant="subtle"
+            color="gray"
+            leftSection={<IconArrowBackUp size={14} />}
+            disabled={saving}
+            onClick={undoLastFormula}
+          >
+            Відкотити формулу
+          </Button>
+        ) : null}
+      </div>
+
+      {saveProgress && saveProgress.total > 1 ? (
+        <Stack gap={4}>
+          <Text size="xs" c="dimmed">
+            Збереження пакету {saveProgress.done + 1} з {saveProgress.total}…
+          </Text>
+          <Progress value={((saveProgress.done + 1) / saveProgress.total) * 100} size="sm" />
+        </Stack>
+      ) : null}
+
+      {saveError ? (
+        <Alert color="red" role="alert" withCloseButton onClose={() => setSaveError(null)}>
+          <Group justify="space-between" align="center" wrap="wrap" gap="xs">
+            <span>{saveError}</span>
+            {conflictCount > 0 ? (
+              <Button size="xs" variant="white" color="red" onClick={resolveConflictsAndReload}>
+                Скинути конфліктні ({conflictCount}) й оновити
+              </Button>
+            ) : null}
+          </Group>
+        </Alert>
+      ) : null}
+
+      <ListPageBody>
+        <div className="prices-table-wrap">
+          <table className="prices-table" aria-label="Таблиця коригування цін">
+            <thead>
+              <tr>
+                <th style={{ width: 40 }}>
+                  <Checkbox
+                    aria-label="Вибрати всі на сторінці"
+                    checked={allVisibleSelected}
+                    indeterminate={visibleSelectedCount > 0 && !allVisibleSelected}
+                    onChange={toggleAllVisible}
+                  />
+                </th>
+                <th>Товар</th>
+                <th className="num">Залишок</th>
+                <th className="num">Закупка / Маржа</th>
+                <th className="num">Поточна ціна</th>
+                <th className="num">Нова ціна, грн</th>
+                <th className="num">Стара (перекреслена), грн</th>
+                <th className="num">Зміна</th>
+              </tr>
+            </thead>
+            <tbody>
+              {productsQuery.isLoading && !showChangedOnly ? (
+                Array.from({ length: 8 }).map((_, idx) => (
+                  <tr key={idx}>
+                    <td colSpan={8}>
+                      <Skeleton height={28} />
+                    </td>
+                  </tr>
+                ))
+              ) : displayedRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8}>
+                    <Text size="sm" c="dimmed" ta="center" py="lg">
+                      {productsQuery.status === 'error'
+                        ? 'Не вдалося завантажити товари.'
+                        : showChangedOnly
+                          ? 'Немає змінених товарів у чернетці.'
+                          : 'Товарів за цими фільтрами немає.'}
+                    </Text>
+                  </td>
+                </tr>
+              ) : (
+                displayedRows.map((row, rowIndex) => {
+                  const entry = pending[row.id]
+                  const snapshot = entry?.snapshot ?? row
+                  const draft = entry?.draft
+                  const current = rowCurrentPrice(snapshot)
+                  const currentOld = rowCurrentOldPrice(snapshot)
+                  const lastCost = rowLastPurchasePrice(snapshot)
+                  const modified = Boolean(entry && isRowModified(snapshot, draft))
+                  const priceInput = draft ? draft.priceInput : formatPriceInput(current)
+                  const parsedNew = parsePriceInput(priceInput)
+                  const invalidPrice = modified && parsedNew === null
+                  const invalidOld = draft?.oldPriceMode === 'set' && parsePriceInput(draft.oldPriceInput) === null
+                  const rowInvalid = invalidPrice || invalidOld
+                  const conflictMsg = conflictsById[row.id]
+                  const nextOld = draft ? resolveNextOldPrice(snapshot, draft) : currentOld
+                  const risks =
+                    modified && !rowInvalid && parsedNew !== null
+                      ? evaluatePriceRisks(current, parsedNew, nextOld, lastCost)
+                      : []
+                  const effectivePrice = parsedNew ?? current
+                  const margin = computeMarginMetrics(effectivePrice, lastCost)
+                  const marginTone = !margin
+                    ? 'neutral'
+                    : margin.isBelowCost
+                      ? 'loss'
+                      : margin.markupPct < 15
+                        ? 'low'
+                        : 'healthy'
+
+                  const delta = parsedNew !== null ? Math.round((parsedNew - current) * 100) / 100 : null
+                  const pct = parsedNew !== null ? diffPercent(current, parsedNew) : null
+                  const deltaClass = delta === null || delta === 0 ? 'neutral' : delta > 0 ? 'up' : 'down'
+
+                  const rowClass = conflictMsg
+                    ? 'is-conflict'
+                    : rowInvalid
+                      ? 'is-invalid'
+                      : risks.length > 0
+                        ? 'is-risky'
+                        : modified
+                          ? 'is-dirty'
+                          : undefined
+
+                  return (
+                    <tr key={row.id} className={rowClass}>
+                      <td>
+                        <Checkbox
+                          aria-label={`Вибрати ${productName(snapshot)}`}
+                          checked={selected.has(row.id)}
+                          onChange={() => toggleRow(row.id)}
+                        />
+                      </td>
+                      <td>
+                        <div className="prices-product-cell">
+                          <Link to={productHref(row.id)} className="prices-product-link">
+                            {productName(snapshot)}
+                          </Link>
+                          <span className="prices-product-meta">
+                            Арт. {snapshot.sku} · {snapshot.categoryName}
+                          </span>
+                          {conflictMsg ? <span className="prices-row-conflict">Конфлікт: {conflictMsg}</span> : null}
+                          {!conflictMsg && risks.length > 0 ? (
+                            <span className="prices-row-risk">{risks.map((r) => r.message).join(' · ')}</span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="num">{qtyFormat.format(snapshot.availableQuantity ?? snapshot.stock)}</td>
+                      <td className="num">
+                        {snapshot.lastPurchasePrice && lastCost !== null ? (
+                          <Tooltip
+                            label={
+                              margin
+                                ? `${snapshot.lastPurchaseDay ? `Закупка від ${snapshot.lastPurchaseDay} · ` : ''}Прибуток: ${signedMoneyFormat.format(margin.profit)} ₴/од. · Націнка: ${signedPctFormat.format(margin.markupPct)}%${margin.marginPct !== null ? ` · Маржа: ${Math.round(margin.marginPct * 10) / 10}%` : ''}`
+                                : snapshot.lastPurchaseDay
+                                  ? `Остання закупівля: ${snapshot.lastPurchaseDay}`
+                                  : 'Остання закупівельна ціна'
+                            }
+                          >
+                            <div className="prices-cost-cell">
+                              <span>{formatMoney(snapshot.lastPurchasePrice)}</span>
+                              {margin && effectivePrice > 0 ? (
+                                <span className={`prices-margin-tag ${marginTone}`}>
+                                  {signedPctFormat.format(margin.markupPct)}%
+                                  {margin.marginPct !== null ? ` · м.${Math.round(margin.marginPct)}%` : ''}
+                                </span>
+                              ) : null}
+                            </div>
+                          </Tooltip>
+                        ) : (
+                          <span className="prices-delta neutral">—</span>
+                        )}
+                      </td>
+                      <td className="num">
+                        <div className="prices-current-cell">
+                          <span>{formatMoney(snapshot.price)}</span>
+                          {snapshot.oldPrice && currentOld !== null && currentOld > current ? (
+                            <span className="prices-current-old">{formatMoney(snapshot.oldPrice)}</span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="num">
+                        <Group justify="flex-end" gap={4} wrap="nowrap">
+                          <TextInput
+                            ref={(el) => {
+                              if (el) priceInputRefs.current.set(row.id, el)
+                              else priceInputRefs.current.delete(row.id)
+                            }}
+                            className="prices-input"
+                            size="xs"
+                            inputMode="decimal"
+                            aria-label={`Нова ціна для ${snapshot.sku}`}
+                            value={priceInput}
+                            error={invalidPrice}
+                            disabled={saving}
+                            onChange={(e) => setRowPrice(row, e.currentTarget.value)}
+                            onKeyDown={(e) => handlePriceKeyDown(rowIndex, row.id, e)}
+                          />
+                        </Group>
+                      </td>
+                      <td className="num">
+                        <Group justify="flex-end" gap={4} wrap="nowrap">
+                          {draft?.oldPriceMode === 'clear' ? (
+                            <span className="prices-old-clear-tag">Прибрати стару ціну</span>
+                          ) : (
+                            <TextInput
+                              className="prices-input"
+                              size="xs"
+                              inputMode="decimal"
+                              placeholder={currentOld !== null ? formatPriceInput(currentOld) : 'Не змінювати'}
+                              aria-label={`Стара ціна для ${snapshot.sku}`}
+                              value={draft?.oldPriceMode === 'set' ? draft.oldPriceInput : ''}
+                              error={invalidOld}
+                              disabled={saving}
+                              onChange={(e) => setRowOldPrice(row, e.currentTarget.value)}
+                            />
+                          )}
+                          <Tooltip
+                            label={
+                              draft?.oldPriceMode === 'clear' ? 'Залишити стару ціну як є' : 'Прибрати перекреслену ціну'
+                            }
+                          >
+                            <ActionIcon
+                              size="sm"
+                              variant={draft?.oldPriceMode === 'clear' ? 'filled' : 'subtle'}
+                              color={draft?.oldPriceMode === 'clear' ? 'orange' : 'gray'}
+                              aria-label="Прибрати перекреслену ціну"
+                              disabled={saving}
+                              onClick={() => toggleClearOldPrice(row)}
+                            >
+                              <IconX size={13} />
+                            </ActionIcon>
+                          </Tooltip>
+                        </Group>
+                      </td>
+                      <td className="num">
+                        <Group justify="flex-end" gap={4} wrap="nowrap">
+                          {risks.length > 0 ? (
+                            <Tooltip label={risks.map((r) => r.message).join(' · ')}>
+                              <Badge size="xs" color="orange" variant="light" leftSection={<IconAlertTriangle size={11} />}>
+                                Перевірте
+                              </Badge>
+                            </Tooltip>
+                          ) : null}
+                          {modified && delta !== null ? (
+                            <span className={`prices-delta ${deltaClass}`}>
+                              {delta !== 0 ? `${signedMoneyFormat.format(delta)} ₴` : 'Лише акція'}
+                              {pct !== null && delta !== 0 ? ` (${signedPctFormat.format(pct)}%)` : ''}
+                            </span>
+                          ) : (
+                            <span className="prices-delta neutral">—</span>
+                          )}
+                          {modified ? (
+                            <Tooltip label="Повернути поточну ціну (Esc)">
+                              <ActionIcon
+                                size="sm"
+                                variant="subtle"
+                                color="gray"
+                                aria-label="Скинути рядок"
+                                disabled={saving}
+                                onClick={() => resetRow(row.id)}
+                              >
+                                <IconRotate2 size={14} />
+                              </ActionIcon>
+                            </Tooltip>
+                          ) : null}
+                        </Group>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </ListPageBody>
+
+      {riskModalItems ? (
+        <AppModal
+          opened
+          title="Підтвердіть різкі зміни цін"
+          closeOnClickOutside={!saving}
+          closeOnEscape={!saving}
+          withCloseButton={!saving}
+          onClose={() => setRiskModalItems(null)}
+        >
+          <Stack gap="sm">
+            <Alert color="orange" icon={<IconAlertTriangle size={16} />}>
+              У {countFormat.format(riskModalItems.length)} з {countFormat.format(totalDirtyCount)} товарів виявлено різку зміну
+              ціни або обнулення. Переконайтеся, що немає зайвого чи пропущеного нуля.
+            </Alert>
+            <ul className="prices-risk-list">
+              {riskModalItems.slice(0, 30).map((item) => (
+                <li key={item.id}>
+                  <b>{item.name}</b> ({item.sku}): {formatPriceInput(item.currentPrice)} ₴ →{' '}
+                  <b>{formatPriceInput(item.nextPrice)} ₴</b> — {item.risks.map((r) => r.message).join(', ')}
+                </li>
+              ))}
+              {riskModalItems.length > 30 ? <li>…та ще {riskModalItems.length - 30} товарів</li> : null}
+            </ul>
+          </Stack>
+          <AppModalFooter>
+            <Button variant="default" disabled={saving} onClick={() => setRiskModalItems(null)}>
+              Повернутись до перевірки
+            </Button>
+            <Button color="orange" loading={saving} onClick={() => void executeSave()}>
+              Все вірно, зберегти ({totalDirtyCount})
+            </Button>
+          </AppModalFooter>
+        </AppModal>
+      ) : null}
+    </ListPage>
+  )
+}

@@ -1393,6 +1393,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/accounting/warehouse/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ConsoleAccountingWarehouseSuppliers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/console/accounting/warehouse/openings": {
         parameters: {
             query?: never;
@@ -2717,6 +2733,57 @@ export interface paths {
         get: operations["ConsolePosLookup"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/pos/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Дерево категорій товарів для вітрини касира з кількістю активних позицій. */
+        get: operations["ConsolePosCategories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/pos/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Вітрина товарів для робочого місця касира з фільтрацією за категорією, пошуком і наявністю на складі. */
+        get: operations["ConsolePosCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/console/pos/products/{productId}/barcode": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Прив’язати відсканований штрихкод до товару каталогу прямо з робочого місця касира. */
+        post: operations["ConsolePosBindBarcode"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4555,102 +4622,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/console/dntrade-archive": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConsoleListDnTradeArchive"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/console/dntrade-archive/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConsoleGetDnTradeArchiveRecord"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/console/dntrade-archive/{id}/original": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConsoleDownloadDnTradeArchiveOriginal"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/console/dntrade-archive/import": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["ConsoleImportDnTradeArchive"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/console/dntrade-work-forms": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConsoleListDnTradeWorkForms"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/console/dntrade-work-forms/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["ConsoleGetDnTradeWorkForm"];
-        put: operations["ConsoleSaveDnTradeWorkForm"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/account/csrf": {
         parameters: {
             query?: never;
@@ -5010,6 +4981,10 @@ export interface components {
             /** Format: double */
             lastPurchasePrice: null | number;
             exactMatch: boolean;
+            /** Format: double */
+            warehouseStock?: null | number;
+            /** Format: double */
+            reservedStock?: null | number;
         };
         AccountOrderListItemDto: {
             number: string;
@@ -5262,6 +5237,15 @@ export interface components {
             items: components["schemas"]["BestsellerDto"][];
             /** Format: int32 */
             periodDays: number;
+        };
+        BindPosBarcodeRequest: {
+            barcode: string;
+        };
+        BindPosBarcodeResultDto: {
+            /** Format: uuid */
+            productId: string;
+            barcode: string;
+            alreadyPresent: boolean;
         };
         BrandDto: {
             /** Format: uuid */
@@ -5807,6 +5791,12 @@ export interface components {
             /** Format: uuid */
             warehouseStoreId?: null | string;
             warehouseStoreTitle?: null | string;
+            oldPrice?: null | components["schemas"]["MoneyDto"];
+            /** Format: date-time */
+            priceUpdatedAt?: null | string;
+            lastPurchasePrice?: null | components["schemas"]["MoneyDto"];
+            /** Format: date */
+            lastPurchaseDay?: null | string;
         };
         ConsoleRedirectDto: {
             /** Format: uuid */
@@ -6272,126 +6262,6 @@ export interface components {
         DistinctPartners: {
             ids: string[];
         };
-        DnTradeArchiveDetailDto: {
-            /** Format: uuid */
-            id: string;
-            sourceAccount: string;
-            entityType: string;
-            sourceId: string;
-            sourceDate: null | string;
-            documentType: null | string;
-            organizationId: null | string;
-            storeIds: string[];
-            status: null | string;
-            currency: null | string;
-            /** Format: double */
-            total: null | number;
-            parentSourceId: null | string;
-            /** Format: date-time */
-            importedAt: string;
-        };
-        DnTradeArchiveImportDto: {
-            /** Format: int32 */
-            inserted: number;
-            /** Format: int32 */
-            unchanged: number;
-        };
-        DnTradeArchiveItemDto: {
-            /** Format: uuid */
-            id: string;
-            sourceAccount: string;
-            entityType: string;
-            sourceId: string;
-            sourceDate: null | string;
-            documentType: null | string;
-            organizationId: null | string;
-            storeIds: string[];
-            status: null | string;
-            currency: null | string;
-            /** Format: double */
-            total: null | number;
-        };
-        DnTradeArchivePageDto: {
-            items: components["schemas"]["DnTradeArchiveItemDto"][];
-            /** Format: int32 */
-            total: number;
-            /** Format: int32 */
-            page: number;
-            /** Format: int32 */
-            pageSize: number;
-        };
-        DnTradeWorkFormData: {
-            number?: null | string;
-            organization?: null | string;
-            counterparty?: null | string;
-            warehouse?: null | string;
-            destinationWarehouse?: null | string;
-            account?: null | string;
-            direction?: null | string;
-            currency?: null | string;
-            amount?: null | string;
-            name?: null | string;
-            code?: null | string;
-            referenceKind?: null | string;
-            phone?: null | string;
-            email?: null | string;
-            note?: null | string;
-            lines?: null | components["schemas"]["DnTradeWorkFormLine"][];
-        };
-        DnTradeWorkFormDto: {
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            version: number;
-            section: string;
-            type: string;
-            status: string;
-            title: string;
-            /** Format: date */
-            documentDate: null | string;
-            /** Format: uuid */
-            sourceRecordId: null | string;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-            data: components["schemas"]["DnTradeWorkFormData"];
-        };
-        DnTradeWorkFormItemDto: {
-            /** Format: uuid */
-            id: string;
-            /** Format: int32 */
-            version: number;
-            section: string;
-            type: string;
-            status: string;
-            title: string;
-            /** Format: date */
-            documentDate: null | string;
-            /** Format: uuid */
-            sourceRecordId: null | string;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-        };
-        DnTradeWorkFormLine: {
-            sku?: null | string;
-            description?: null | string;
-            unit?: null | string;
-            quantity?: null | string;
-            expectedQuantity?: null | string;
-            unitPrice?: null | string;
-        };
-        DnTradeWorkFormPageDto: {
-            items: components["schemas"]["DnTradeWorkFormItemDto"][];
-            /** Format: int32 */
-            page: number;
-            /** Format: int32 */
-            pageSize: number;
-            /** Format: int32 */
-            totalItems: number;
-        };
         DocumentCard: {
             document: components["schemas"]["DocumentRow"];
             lines: components["schemas"]["LineRow"][];
@@ -6843,6 +6713,17 @@ export interface components {
             supplierInvoiceNumber?: null | string;
             /** Format: date */
             supplierInvoiceDay?: null | string;
+            /**
+             * Format: int32
+             * @default 0
+             */
+            pairedDropshipCount: number;
+            /** @default false */
+            hasFiscalReceipt: boolean;
+            linkedOrderNumber?: null | string;
+            /** @default false */
+            hasPostedCustomerReturns: boolean;
+            pairedDropshipOutgoingNumber?: null | string;
         };
         IssuedOffer: {
             /** Format: uuid */
@@ -7590,6 +7471,30 @@ export interface components {
         };
         PickupSettingsDto: {
             enabled: boolean;
+        };
+        PosCatalogPageDto: {
+            items: components["schemas"]["PosLookupItemDto"][];
+            /** Format: int32 */
+            total: number;
+            /** Format: int32 */
+            page: number;
+            /** Format: int32 */
+            pageSize: number;
+        };
+        PosCategoryDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            parentId: null | string;
+            name: string;
+            slug: string;
+            /** Format: int32 */
+            sortOrder: number;
+            imageUrl: null | string;
+            /** Format: int32 */
+            directProductCount: number;
+            /** Format: int32 */
+            totalProductCount: number;
         };
         PosContextDto: {
             registers: components["schemas"]["PosRegisterContextDto"][];
@@ -8608,19 +8513,6 @@ export interface components {
             address: null | components["schemas"]["StreetAddressRequest"];
             isDefault: boolean;
         };
-        SaveDnTradeWorkFormRequest: {
-            /** Format: int32 */
-            expectedVersion: null | number;
-            section: string;
-            type: string;
-            status: string;
-            title: string;
-            /** Format: date */
-            documentDate: null | string;
-            /** Format: uuid */
-            sourceRecordId: null | string;
-            data: components["schemas"]["DnTradeWorkFormData"];
-        };
         SaveFiscalRegisterRequest: {
             /** Format: uuid */
             revision: null | string;
@@ -9519,6 +9411,10 @@ export interface components {
             sourceOrganization: null | string;
             sourceStore: null | string;
             visible: boolean;
+            imageUrl?: null | string;
+            /** Format: uuid */
+            supplierId?: null | string;
+            supplier?: null | string;
         };
         WarehouseDto: {
             ref: string;
@@ -9541,6 +9437,13 @@ export interface components {
             balance: number;
             /** Format: date-time */
             recordedAt: null | string;
+        };
+        WarehouseSupplierOption: {
+            /** Format: uuid */
+            id: null | string;
+            title: string;
+            /** Format: int32 */
+            productCount: number;
         };
         /** @enum {unknown} */
         WarehouseType: "branch" | "postomat";
@@ -12488,6 +12391,8 @@ export interface operations {
                 search?: string;
                 q?: string;
                 ids?: string;
+                orgId?: string;
+                storeId?: string;
             };
             header?: never;
             path?: never;
@@ -12959,6 +12864,10 @@ export interface operations {
             query?: {
                 q?: string;
                 store?: string;
+                supplier?: string;
+                stock?: string;
+                sort?: string;
+                groupBy?: string;
                 page?: number;
             };
             header?: never;
@@ -12974,6 +12883,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RegisterPageOfWarehouseBalance"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ConsoleAccountingWarehouseSuppliers: {
+        parameters: {
+            query?: {
+                store?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WarehouseSupplierOption"][];
                 };
             };
             /** @description Unauthorized */
@@ -17060,6 +17009,161 @@ export interface operations {
             };
         };
     };
+    ConsolePosCategories: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PosCategoryDto"][];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ConsolePosCatalog: {
+        parameters: {
+            query?: {
+                categoryId?: string;
+                q?: string;
+                storeId?: string;
+                orgId?: string;
+                inStockOnly?: boolean;
+                page?: number;
+                pageSize?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PosCatalogPageDto"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ConsolePosBindBarcode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindPosBarcodeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BindPosBarcodeResultDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     ConsolePosCreateSale: {
         parameters: {
             query?: never;
@@ -19510,6 +19614,8 @@ export interface operations {
                 page?: number;
                 pageSize?: number;
                 archived?: boolean;
+                /** @description zero | sale | below_cost */
+                price?: string;
             };
             header?: never;
             path?: never;
@@ -23890,412 +23996,6 @@ export interface operations {
             };
             /** @description Forbidden */
             403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleListDnTradeArchive: {
-        parameters: {
-            query?: {
-                sourceAccount?: string;
-                entityType?: string;
-                storeId?: string;
-                from?: string;
-                to?: string;
-                q?: string;
-                page?: number;
-                pageSize?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeArchivePageDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleGetDnTradeArchiveRecord: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeArchiveDetailDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleDownloadDnTradeArchiveOriginal: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleImportDnTradeArchive: {
-        parameters: {
-            query?: {
-                sourceAccount?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/x-ndjson": string;
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeArchiveImportDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Payload Too Large */
-            413: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Unsupported Media Type */
-            415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Too Many Requests */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleListDnTradeWorkForms: {
-        parameters: {
-            query?: {
-                section?: string;
-                status?: string;
-                sourceRecordId?: string;
-                q?: string;
-                page?: number;
-                pageSize?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeWorkFormPageDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleGetDnTradeWorkForm: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeWorkFormDto"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-        };
-    };
-    ConsoleSaveDnTradeWorkForm: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SaveDnTradeWorkFormRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DnTradeWorkFormDto"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["HttpValidationProblemDetails"];
-                };
-            };
-            /** @description Unauthorized */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Forbidden */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetails"];
-                };
-            };
-            /** @description Conflict */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

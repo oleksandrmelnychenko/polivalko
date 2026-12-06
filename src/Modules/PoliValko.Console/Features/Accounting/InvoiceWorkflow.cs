@@ -23,11 +23,15 @@ public sealed record RecordedPayment(Guid Id, DateOnly Day, string Amount, strin
 public sealed record InvoiceOfferReservation(decimal Quantity, string Unit);
 public sealed record InvoiceState(string Status, Guid OrgId, Guid StoreId, string Store, string Revision, string Total, string Paid, string? Due,
     List<StockImpact> Stock, List<RecordedPayment> Payments, InvoiceOfferReservation? OfferReservation, string OffsetTotal = "0.00",
-    string AutomaticOffsetTotal = "0.00", bool ProvisionalPurchase = false, string? SupplierInvoiceNumber = null, DateOnly? SupplierInvoiceDay = null);
+    string AutomaticOffsetTotal = "0.00", bool ProvisionalPurchase = false, string? SupplierInvoiceNumber = null, DateOnly? SupplierInvoiceDay = null,
+    int PairedDropshipCount = 0, bool HasFiscalReceipt = false, string? LinkedOrderNumber = null, bool HasPostedCustomerReturns = false,
+    string? PairedDropshipOutgoingNumber = null);
 public sealed record WorkCounts(int Drafts, int Receivable, int Payable, int Settled);
 public sealed record PostInvoice(string Revision, bool LinkUnlinkedToShop = false, string? ReviewedDuplicateToken = null);
 public sealed record WarehouseBalance(Guid OrgId, Guid StoreId, string Organization, string Store, Guid ProductId, string Product, string Sku, decimal Quantity, decimal Opening,
-    decimal? ShopQuantity, decimal? Reserved, Guid? SourceOrgId, Guid? SourceStoreId, string? SourceOrganization, string? SourceStore, bool Visible);
+    decimal? ShopQuantity, decimal? Reserved, Guid? SourceOrgId, Guid? SourceStoreId, string? SourceOrganization, string? SourceStore, bool Visible,
+    string? ImageUrl = null, Guid? SupplierId = null, string? Supplier = null);
+public sealed record WarehouseSupplierOption(Guid? Id, string Title, int ProductCount);
 public sealed record StockOpening(Guid Id, Guid OrgId, Guid StoreId, Guid ProductId, decimal Quantity, DateOnly Day, string Reference);
 public sealed record PartnerPosition(string Organization, string Currency, string Receivable, string Payable);
 internal sealed record NativeInvoice(Guid Id, string Status, string Kind, DateOnly Day, decimal Total, Guid OrgId, Guid StoreId);
@@ -35,6 +39,8 @@ internal sealed record NativeInvoiceState(Guid Id, string Status, string Kind, D
 internal sealed record OpeningLockInfo(DateOnly Day, Guid OrgId, string Direction);
 internal sealed record PaymentTarget(Guid Id, Guid? DocumentId, Guid? OpeningId, DateOnly Day, decimal Amount,
     string Method, string AccountTitle, string Reference, Guid? AccountId);
+internal sealed record InvoiceSafetyMeta(bool HasFiscalReceipt, string? LinkedOrderNumber);
+internal sealed record PairedDropshipReceipt(Guid Id, string Number, Guid PartnerId, Guid OrgId, Guid StoreId, decimal Total);
 
 internal static class InvoiceWorkflow
 {
@@ -42,6 +48,7 @@ internal static class InvoiceWorkflow
     {
         group.MapGet("/work", Counts).WithName("ConsoleAccountingWork");
         group.MapGet("/warehouse", Warehouse).WithName("ConsoleAccountingWarehouse").Produces<RegisterPage<WarehouseBalance>>();
+        group.MapGet("/warehouse/suppliers", WarehouseSuppliers).WithName("ConsoleAccountingWarehouseSuppliers").Produces<List<WarehouseSupplierOption>>();
         group.MapPost("/warehouse/openings", OpenStock).WithName("ConsoleAccountingOpenStock")
             .RequirePermission(PermissionKeys.AccountingOpening).Produces<Guid>();
         group.MapPut("/warehouse/shop-source/{id:guid}", ShopStockSource.Connect).WithName("ConsoleConnectShopStock")
@@ -85,26 +92,166 @@ internal static class InvoiceWorkflow
             WHERE d.partner_id={id} ORDER BY org.title,d.currency,org.id
             """).ToListAsync(ct);
 
-    private static async Task<IResult> Warehouse(PoliValkoDbContext db, string? q, Guid? store, int page = 1, CancellationToken ct = default)
+    private static async Task<IResult> Warehouse(
+        PoliValkoDbContext db,
+        string? q,
+        Guid? store,
+        string? supplier = null,
+        string? stock = null,
+        string? sort = null,
+        string? groupBy = null,
+        int page = 1,
+        CancellationToken ct = default)
     {
         if (page is < 1 or > 1_000_000 || q is { Length: > 160 }) return Results.BadRequest();
+        if (stock is not (null or "" or "in_stock" or "zero")) return Results.BadRequest();
+        if (sort is not (null or "" or "name_asc" or "name_desc" or "qty_desc" or "qty_asc" or "sku_asc" or "supplier_asc")) return Results.BadRequest();
+        if (groupBy is not (null or "" or "supplier")) return Results.BadRequest();
+
+        Guid? supplierGuid = null;
+        var filterNoSupplier = false;
+        if (!string.IsNullOrWhiteSpace(supplier))
+        {
+            if (supplier == "none") filterNoSupplier = true;
+            else if (Guid.TryParse(supplier, out var parsed)) supplierGuid = parsed;
+            else return Results.BadRequest();
+        }
+
         var term = q?.Trim().ToLowerInvariant() ?? "";
         var rows = db.Database.SqlQuery<WarehouseBalance>($"""
-            SELECT w.org_id,w.store_id,org.title AS organization,s.title AS store,p.id AS product_id,coalesce(nullif(p.display_name,''),p.name) AS product,p.sku,w.quantity,
-                coalesce(o.quantity,0) AS opening,c.quantity AS shop_quantity,c.reserved_quantity AS reserved,
-                c.warehouse_org_id AS source_org_id,c.warehouse_store_id AS source_store_id,
-                so.title AS source_organization,ss.title AS source_store,p.is_visible AS visible
-            FROM accounting.warehouse_stock w JOIN catalog.products p ON p.id=w.product_id
-            JOIN accounting.references org ON org.id=w.org_id JOIN accounting.references s ON s.id=w.store_id
-            LEFT JOIN accounting.stock_openings o USING(org_id,store_id,product_id)
-            LEFT JOIN catalog.product_stock c ON c.product_id=w.product_id
-            LEFT JOIN accounting.references so ON so.id=c.warehouse_org_id
-            LEFT JOIN accounting.references ss ON ss.id=c.warehouse_store_id
-            WHERE ({store}::uuid IS NULL OR w.store_id={store}::uuid)
-                AND (strpos(lower(p.name),{term})>0 OR strpos(lower(coalesce(p.display_name,'')),{term})>0 OR strpos(lower(p.sku),{term})>0)
-            ORDER BY coalesce(nullif(p.display_name,''),p.name),w.product_id,w.org_id,w.store_id
+            WITH latest_in AS (
+                SELECT DISTINCT ON (dl.catalog_id)
+                    dl.catalog_id AS product_id,
+                    coalesce(pt_main.id, pt.id) AS supplier_id,
+                    coalesce(pt_main.title, pt.title) AS supplier
+                FROM accounting.documents d
+                JOIN accounting.document_lines dl ON dl.document_id = d.id
+                LEFT JOIN accounting.partners pt ON pt.id = d.native_partner_id
+                    OR (d.native_partner_id IS NULL AND pt.source_account = d.source_account AND lower(pt.source_id) = lower(d.partner_ref))
+                LEFT JOIN accounting.partner_merges pm ON pm.duplicate_id = pt.id
+                LEFT JOIN accounting.partners pt_main ON pt_main.id = pm.main_id
+                WHERE d.entity_type = 'invoice'
+                  AND d.kind = 'in'
+                  AND coalesce(d.status, '') NOT IN ('cancelled', 'deleted')
+                  AND dl.catalog_id IS NOT NULL
+                  AND coalesce(pt_main.id, pt.id) IS NOT NULL
+                  AND coalesce(pt_main.title, pt.title) IS NOT NULL
+                ORDER BY dl.catalog_id, d.day DESC NULLS LAST, d.id DESC
+            ),
+            offer_sup AS (
+                SELECT DISTINCT ON (o.product_id)
+                    o.product_id,
+                    coalesce(pt_main.id, pt.id) AS supplier_id,
+                    coalesce(pt_main.title, pt.title) AS supplier
+                FROM accounting.supplier_offers o
+                JOIN accounting.partners pt ON pt.id = o.partner_id
+                LEFT JOIN accounting.partner_merges pm ON pm.duplicate_id = pt.id
+                LEFT JOIN accounting.partners pt_main ON pt_main.id = pm.main_id
+                ORDER BY o.product_id, (o.stock_quantity > 0) DESC, o.purchase_price ASC, o.id
+            )
+            SELECT w.org_id, w.store_id, org.title AS organization, s.title AS store,
+                p.id AS product_id, coalesce(nullif(p.display_name, ''), p.name) AS product, p.sku, w.quantity,
+                coalesce(o.quantity, 0) AS opening, c.quantity AS shop_quantity, c.reserved_quantity AS reserved,
+                c.warehouse_org_id AS source_org_id, c.warehouse_store_id AS source_store_id,
+                so.title AS source_organization, ss.title AS source_store, p.is_visible AS visible,
+                (SELECT img.url FROM catalog.product_images img WHERE img.product_id = p.id ORDER BY img.sort_order, img.id LIMIT 1) AS image_url,
+                coalesce(li.supplier_id, os.supplier_id) AS supplier_id,
+                coalesce(li.supplier, os.supplier) AS supplier
+            FROM accounting.warehouse_stock w
+            JOIN catalog.products p ON p.id = w.product_id
+            JOIN accounting.references org ON org.id = w.org_id
+            JOIN accounting.references s ON s.id = w.store_id
+            LEFT JOIN accounting.stock_openings o USING(org_id, store_id, product_id)
+            LEFT JOIN catalog.product_stock c ON c.product_id = w.product_id
+            LEFT JOIN accounting.references so ON so.id = c.warehouse_org_id
+            LEFT JOIN accounting.references ss ON ss.id = c.warehouse_store_id
+            LEFT JOIN latest_in li ON li.product_id = w.product_id
+            LEFT JOIN offer_sup os ON os.product_id = w.product_id
+            WHERE ({store}::uuid IS NULL OR w.store_id = {store}::uuid)
+              AND ({term} = ''
+                   OR strpos(lower(p.name), {term}) > 0
+                   OR strpos(lower(coalesce(p.display_name, '')), {term}) > 0
+                   OR strpos(lower(p.sku), {term}) > 0
+                   OR strpos(lower(coalesce(li.supplier, os.supplier, '')), {term}) > 0)
             """);
-        return Results.Ok(new RegisterPage<WarehouseBalance>(await rows.Skip((page - 1) * 50).Take(50).ToListAsync(ct), await rows.CountAsync(ct)));
+
+        if (stock == "in_stock") rows = rows.Where(r => r.Quantity > 0);
+        else if (stock == "zero") rows = rows.Where(r => r.Quantity <= 0);
+
+        if (filterNoSupplier) rows = rows.Where(r => r.Supplier == null);
+        else if (supplierGuid is { } sid) rows = rows.Where(r => r.SupplierId == sid);
+
+        var grouped = groupBy == "supplier";
+        IOrderedQueryable<WarehouseBalance> ordered = (grouped, sort) switch
+        {
+            (true, "qty_desc") => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenByDescending(r => r.Quantity).ThenBy(r => r.Product),
+            (true, "qty_asc") => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenBy(r => r.Quantity).ThenBy(r => r.Product),
+            (true, "name_desc") => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenByDescending(r => r.Product),
+            (true, "sku_asc") => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenBy(r => r.Sku).ThenBy(r => r.Product),
+            (true, _) => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenBy(r => r.Product),
+            (false, "name_desc") => rows.OrderByDescending(r => r.Product),
+            (false, "qty_desc") => rows.OrderByDescending(r => r.Quantity).ThenBy(r => r.Product),
+            (false, "qty_asc") => rows.OrderBy(r => r.Quantity).ThenBy(r => r.Product),
+            (false, "sku_asc") => rows.OrderBy(r => r.Sku).ThenBy(r => r.Product),
+            (false, "supplier_asc") => rows.OrderBy(r => r.Supplier == null).ThenBy(r => r.Supplier).ThenBy(r => r.Product),
+            _ => rows.OrderBy(r => r.Product),
+        };
+        ordered = ordered.ThenBy(r => r.ProductId).ThenBy(r => r.OrgId).ThenBy(r => r.StoreId);
+
+        var total = await rows.CountAsync(ct);
+        var items = await ordered.Skip((page - 1) * 50).Take(50).ToListAsync(ct);
+        return Results.Ok(new RegisterPage<WarehouseBalance>(items, total));
+    }
+
+    private static async Task<IResult> WarehouseSuppliers(PoliValkoDbContext db, Guid? store, CancellationToken ct = default)
+    {
+        var items = await db.Database.SqlQuery<WarehouseSupplierOption>($"""
+            WITH latest_in AS (
+                SELECT DISTINCT ON (dl.catalog_id)
+                    dl.catalog_id AS product_id,
+                    coalesce(pt_main.id, pt.id) AS supplier_id,
+                    coalesce(pt_main.title, pt.title) AS supplier
+                FROM accounting.documents d
+                JOIN accounting.document_lines dl ON dl.document_id = d.id
+                LEFT JOIN accounting.partners pt ON pt.id = d.native_partner_id
+                    OR (d.native_partner_id IS NULL AND pt.source_account = d.source_account AND lower(pt.source_id) = lower(d.partner_ref))
+                LEFT JOIN accounting.partner_merges pm ON pm.duplicate_id = pt.id
+                LEFT JOIN accounting.partners pt_main ON pt_main.id = pm.main_id
+                WHERE d.entity_type = 'invoice'
+                  AND d.kind = 'in'
+                  AND coalesce(d.status, '') NOT IN ('cancelled', 'deleted')
+                  AND dl.catalog_id IS NOT NULL
+                  AND coalesce(pt_main.id, pt.id) IS NOT NULL
+                  AND coalesce(pt_main.title, pt.title) IS NOT NULL
+                ORDER BY dl.catalog_id, d.day DESC NULLS LAST, d.id DESC
+            ),
+            offer_sup AS (
+                SELECT DISTINCT ON (o.product_id)
+                    o.product_id,
+                    coalesce(pt_main.id, pt.id) AS supplier_id,
+                    coalesce(pt_main.title, pt.title) AS supplier
+                FROM accounting.supplier_offers o
+                JOIN accounting.partners pt ON pt.id = o.partner_id
+                LEFT JOIN accounting.partner_merges pm ON pm.duplicate_id = pt.id
+                LEFT JOIN accounting.partners pt_main ON pt_main.id = pm.main_id
+                ORDER BY o.product_id, (o.stock_quantity > 0) DESC, o.purchase_price ASC, o.id
+            ),
+            resolved AS (
+                SELECT coalesce(li.supplier_id, os.supplier_id) AS id,
+                       coalesce(li.supplier, os.supplier) AS title
+                FROM accounting.warehouse_stock w
+                LEFT JOIN latest_in li ON li.product_id = w.product_id
+                LEFT JOIN offer_sup os ON os.product_id = w.product_id
+                WHERE ({store}::uuid IS NULL OR w.store_id = {store}::uuid)
+            )
+            SELECT id,
+                   coalesce(title, 'Без постачальника') AS title,
+                   count(*)::int AS product_count
+            FROM resolved
+            GROUP BY id, title
+            ORDER BY (title IS NULL), title, id
+            """).ToListAsync(ct);
+        return Results.Ok(items);
     }
 
     private static async Task<IResult> OpenStock(StockOpening input, PoliValkoDbContext db, IOutbox outbox, IAuditLog audit, CancellationToken ct)
@@ -230,11 +377,44 @@ internal static class InvoiceWorkflow
             """).SingleAsync(ct);
         static string Money(decimal value) => value.ToString("F2", CultureInfo.InvariantCulture);
         var offer = await RecommendationOfferWorkflow.ForInvoice(id, db, ct);
+        var safety = await db.Database.SqlQuery<InvoiceSafetyMeta>($"""
+            SELECT (details ? 'fiscalReceipt' AND jsonb_typeof(details->'fiscalReceipt') = 'object') AS has_fiscal_receipt,
+                CASE WHEN details->>'origin' = 'pos' AND nullif(details->'pos'->>'orderId', '') IS NOT NULL
+                    THEN coalesce(nullif(details->'pos'->>'orderNumber', ''), details->'pos'->>'orderId')
+                END AS linked_order_number
+            FROM accounting.documents WHERE id={id}
+            """).SingleAsync(ct);
+        var pairedDropshipCount = invoice.Kind == "out" && invoice.Status == "posted"
+            ? await db.Database.SqlQuery<int>($"""
+                SELECT count(*)::int AS "Value" FROM accounting.documents
+                WHERE source_account='polivalko-native' AND entity_type='invoice' AND kind='in' AND status='posted'
+                  AND lower(parent_ref)=lower({id.ToString()}) AND parent_kind='out'
+                  AND details->'dropship'->>'role'='incoming'
+                """).SingleAsync(ct)
+            : 0;
+        var hasPostedCustomerReturns = invoice.Kind == "out" && invoice.Status == "posted"
+            && await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.documents
+                WHERE source_account='polivalko-native' AND entity_type='customerReturn' AND status='posted'
+                  AND lower(parent_ref)=lower({id.ToString()}) AND parent_kind IN ('invoice','out')
+                LIMIT 1
+                """).AnyAsync(ct);
+        var pairedDropshipOutgoingNumber = invoice.Kind == "in" && invoice.Status == "posted"
+            ? await db.Database.SqlQuery<string?>($$"""
+                SELECT coalesce(nullif(o.number,''), o.source_id) AS "Value"
+                FROM accounting.documents d
+                JOIN accounting.documents o ON o.id=(d.details->'dropship'->>'outgoingDocumentId')::uuid
+                WHERE d.id={{id}} AND d.details->'dropship'->>'role'='incoming'
+                  AND d.details->'dropship'->>'outgoingDocumentId' ~ '^[0-9a-fA-F-]{36}$'
+                  AND o.status='posted'
+                """).SingleOrDefaultAsync(ct)
+            : null;
         return Results.Ok(new InvoiceState(invoice.Status, invoice.OrgId, invoice.StoreId, store, stamp.Revision, Money(invoice.Total), Money(invoice.Paid),
             invoice.Due is { } dueValue ? Money(dueValue) : null, await Impact(id, db, ct),
             payments.Select(p => new RecordedPayment(p.Id, p.Day, Money(p.Amount), p.Method, p.AccountTitle, p.Reference, p.AccountId)).ToList(),
             offer == null ? null : new InvoiceOfferReservation(offer.Quantity, offer.Unit),
-            Money(offsetTotal), Money(automaticOffset), stamp.Provisional, stamp.Number, stamp.Day));
+            Money(offsetTotal), Money(automaticOffset), stamp.Provisional, stamp.Number, stamp.Day,
+            pairedDropshipCount, safety.HasFiscalReceipt, safety.LinkedOrderNumber, hasPostedCustomerReturns, pairedDropshipOutgoingNumber));
     }
 
     private static async Task<NativeInvoice?> Lock(Guid id, PoliValkoDbContext db, CancellationToken ct, bool forPayment = false) =>
@@ -384,11 +564,42 @@ internal static class InvoiceWorkflow
             return alreadyUnposted ? Results.Ok(id) : Conflict("Сторнувати можна лише проведений документ.");
         }
         if (invoice.Status != "posted") return Conflict("Сторнувати можна лише проведений документ.");
-        if (invoice.Kind == "in" && await db.Database.SqlQuery<int>($"""
-            SELECT 1 AS "Value" FROM accounting.supplier_returns r JOIN accounting.documents d ON d.id=r.document_id
-            WHERE r.receipt_id={id} AND d.status='posted'
-            """).AnyAsync(ct))
-            return Conflict("Спочатку сторнуйте проведені повернення постачальнику за цією закупівлею.");
+        if (invoice.Kind == "in")
+        {
+            if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.supplier_returns r JOIN accounting.documents d ON d.id=r.document_id
+                WHERE r.receipt_id={id} AND d.status='posted'
+                """).AnyAsync(ct))
+                return Conflict("Спочатку сторнуйте проведені повернення постачальнику за цією закупівлею.");
+            var pairedOutgoing = await db.Database.SqlQuery<string?>($$"""
+                SELECT coalesce(nullif(o.number,''), o.source_id) AS "Value"
+                FROM accounting.documents d
+                JOIN accounting.documents o ON o.id=(d.details->'dropship'->>'outgoingDocumentId')::uuid
+                WHERE d.id={{id}} AND d.details->'dropship'->>'role'='incoming'
+                  AND d.details->'dropship'->>'outgoingDocumentId' ~ '^[0-9a-fA-F-]{36}$'
+                  AND o.status='posted'
+                """).SingleOrDefaultAsync(ct);
+            if (pairedOutgoing is not null)
+                return Conflict($"Цю прибуткову створено в парі з дропшипінговою видатковою № {pairedOutgoing}. Сторнуйте видаткову накладну — парна прибуткова сторнується автоматично.");
+        }
+        if (invoice.Kind == "out")
+        {
+            var hasCustomerReturns = await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.documents
+                WHERE source_account='polivalko-native' AND entity_type='customerReturn' AND status='posted'
+                  AND lower(parent_ref)=lower({id.ToString()}) AND parent_kind IN ('invoice','out')
+                LIMIT 1
+                """).AnyAsync(ct);
+            if (hasCustomerReturns)
+                return Conflict("Спочатку сторнуйте проведені повернення від покупця за цією накладною.");
+            var linkedOrder = await db.Database.SqlQuery<string?>($"""
+                SELECT coalesce(nullif(details->'pos'->>'orderNumber',''), details->'pos'->>'orderId') AS "Value"
+                FROM accounting.documents
+                WHERE id={id} AND details->>'origin'='pos' AND nullif(details->'pos'->>'orderId','') IS NOT NULL
+                """).SingleOrDefaultAsync(ct);
+            if (linkedOrder is not null)
+                return Conflict($"Цей продаж прив’язано до замовлення № {linkedOrder}. Оформіть повернення через «Касу», щоб коректно обробити замовлення.");
+        }
         var hasPayments = await db.Database.SqlQuery<int>($"""
             SELECT 1 AS "Value" FROM accounting.invoice_payments WHERE document_id={id}
             """).AnyAsync(ct);
@@ -397,6 +608,38 @@ internal static class InvoiceWorkflow
             SELECT 1 AS "Value" FROM accounting.settlement_offsets WHERE receivable_document_id={id} OR payable_document_id={id}
             """).AnyAsync(ct);
         if (hasOffsets) return Conflict("Спочатку сторнуйте взаємозаліки за цим документом.");
+
+        var pairedDropshipReceipts = invoice.Kind == "out"
+            ? await db.Database.SqlQuery<PairedDropshipReceipt>($"""
+                SELECT id, coalesce(nullif(number,''), source_id) AS number,
+                       native_partner_id AS partner_id, native_org_id AS org_id, native_store_id AS store_id, total
+                FROM accounting.documents
+                WHERE source_account='polivalko-native' AND entity_type='invoice' AND kind='in' AND status='posted'
+                  AND lower(parent_ref)=lower({id.ToString()}) AND parent_kind='out'
+                  AND details->'dropship'->>'role'='incoming'
+                ORDER BY id
+                FOR UPDATE
+                """).ToListAsync(ct)
+            : [];
+        var pairedMovementsByReceipt = new Dictionary<Guid, List<RecordedMovement>>(pairedDropshipReceipts.Count);
+        foreach (var receipt in pairedDropshipReceipts)
+        {
+            if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.supplier_returns r JOIN accounting.documents d ON d.id=r.document_id
+                WHERE r.receipt_id={receipt.Id} AND d.status='posted'
+                """).AnyAsync(ct))
+                return Conflict($"Спочатку сторнуйте проведені повернення постачальнику за парною дропшипінговою прибутковою № {receipt.Number}.");
+            if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.invoice_payments WHERE document_id={receipt.Id}
+                """).AnyAsync(ct))
+                return Conflict($"Спочатку видаліть оплати за парною дропшипінговою прибутковою № {receipt.Number}.");
+            if (await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS "Value" FROM accounting.settlement_offsets WHERE receivable_document_id={receipt.Id} OR payable_document_id={receipt.Id}
+                """).AnyAsync(ct))
+                return Conflict($"Спочатку сторнуйте взаємозаліки за парною дропшипінговою прибутковою № {receipt.Number}.");
+            pairedMovementsByReceipt[receipt.Id] = await StockPosting.PostedMovementsAsync(db, receipt.Id, ct);
+        }
+
         var offer = await RecommendationOfferWorkflow.ForInvoice(id, db, ct);
         var movements = await StockPosting.PostedMovementsAsync(db, id, ct);
         var posDetailsJson = await db.Database.SqlQuery<string?>(
@@ -405,6 +648,7 @@ internal static class InvoiceWorkflow
         var synced = 0;
 
         var allReversalProducts = movements.Select(m => m.ProductId)
+            .Concat(pairedMovementsByReceipt.Values.SelectMany(list => list.Select(m => m.ProductId)))
             .Concat(posUnlinked.Keys)
             .Distinct()
             .OrderBy(x => x)
@@ -412,6 +656,20 @@ internal static class InvoiceWorkflow
         if (allReversalProducts.Length > 0)
         {
             await reservations.LockAsync(allReversalProducts, ct);
+        }
+
+        // Lock all (org, store, product) warehouse_stock rows across the outgoing invoice and any paired dropship receipts upfront.
+        var allLockEntries = movements.Select(m => (OrgId: posStockOrgs.GetValueOrDefault(m.ProductId, invoice.OrgId), m.StoreId, m.ProductId))
+            .Concat(pairedDropshipReceipts.SelectMany(r => pairedMovementsByReceipt[r.Id].Select(m => (r.OrgId, m.StoreId, m.ProductId))))
+            .GroupBy(x => x.OrgId)
+            .OrderBy(g => g.Key)
+            .ToList();
+        foreach (var orgGroup in allLockEntries)
+        {
+            var stores = orgGroup.Select(x => x.StoreId).Distinct().ToArray();
+            var productIds = orgGroup.Select(x => x.ProductId).Distinct().ToArray();
+            var lockConflict = await StockPosting.LockStoresAsync(db, reservations, orgGroup.Key, stores, productIds, null, "", ct);
+            if (lockConflict != null) return Conflict(lockConflict);
         }
 
         if (movements.Count > 0)
@@ -422,14 +680,33 @@ internal static class InvoiceWorkflow
                 .ToList();
             foreach (var orgGroup in byStockOrg)
             {
-                var stores = orgGroup.Select(m => m.StoreId).Distinct().ToArray();
-                var productIds = orgGroup.Select(m => m.ProductId).Distinct().ToArray();
-                var lockConflict = await StockPosting.LockStoresAsync(db, reservations, orgGroup.Key, stores, productIds, null, "", ct);
-                if (lockConflict != null) return Conflict(lockConflict);
                 var (conflict, reversedSynced) = await StockPosting.ReverseAsync(db, id, orgGroup.Key, orgGroup.ToList(), ct);
                 if (conflict != null) return Conflict(conflict);
                 synced += reversedSynced;
             }
+        }
+        foreach (var receipt in pairedDropshipReceipts)
+        {
+            var receiptMovements = pairedMovementsByReceipt[receipt.Id];
+            if (receiptMovements.Count > 0)
+            {
+                var (conflict, reversedSynced) = await StockPosting.ReverseAsync(db, receipt.Id, receipt.OrgId, receiptMovements, ct);
+                if (conflict != null) return Conflict(conflict);
+                synced += reversedSynced;
+                foreach (var m in receiptMovements.Where(x => x.Delta > 0))
+                {
+                    await db.Database.ExecuteSqlAsync($"""
+                        UPDATE accounting.supplier_offers
+                        SET stock_quantity = stock_quantity + {m.Delta}, updated_at = now()
+                        WHERE partner_id = {receipt.PartnerId} AND product_id = {m.ProductId}
+                        """, ct);
+                }
+            }
+            await db.Database.ExecuteSqlAsync($"""
+                UPDATE accounting.documents SET status='cancelled',details=details||jsonb_build_object('unposted',true) WHERE id={receipt.Id}
+                """, ct);
+            audit.Record("accounting.invoice_unposted", "AccountingDocument", receipt.Id.ToString(),
+                new { Kind = "in", receipt.Total, receipt.StoreId, CascadeFromOutgoingId = id });
         }
         if (posUnlinked.Count > 0)
         {

@@ -38,6 +38,34 @@ internal static class ListProducts
                 break;
         }
 
+        switch (query.Price?.Trim().ToLowerInvariant())
+        {
+            case null or "":
+                break;
+            case "zero":
+                products = products.Where(p => p.Price.Amount <= 0);
+                break;
+            case "sale":
+                products = products.Where(p => p.Price.OldAmount != null && p.Price.OldAmount > p.Price.Amount);
+                break;
+            case "below_cost":
+            {
+                var belowCostIds = await db.Database.SqlQuery<Guid>($"""
+                    SELECT pp.product_id AS "Value"
+                    FROM catalog.product_prices pp
+                    JOIN accounting.product_last_costs lc ON lc.product_id = pp.product_id
+                    WHERE pp.amount > 0 AND pp.amount < lc.price
+                    """).ToListAsync(ct);
+                products = belowCostIds.Count == 0
+                    ? products.Where(_ => false)
+                    : products.Where(p => belowCostIds.Contains(p.Id));
+                break;
+            }
+            default:
+                errors["price"] = ["Допустимі значення: zero, sale, below_cost."];
+                break;
+        }
+
         if (products.WithFill(query.Fill) is { } filled)
         {
             products = filled;

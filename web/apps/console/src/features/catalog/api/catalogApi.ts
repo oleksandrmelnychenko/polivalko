@@ -17,9 +17,15 @@ type CatalogWarehouseStockMeta = {
   warehouseOrgId?: string | null
   warehouseStoreId?: string | null
   warehouseStoreTitle?: string | null
+  oldPrice?: S['MoneyDto'] | null
+  priceUpdatedAt?: string | null
+  lastPurchasePrice?: S['MoneyDto'] | null
+  lastPurchaseDay?: string | null
 }
 
-export type ProductsQuery = NonNullable<paths['/api/v1/console/catalog/products']['get']['parameters']['query']>
+export type ProductsQuery = NonNullable<paths['/api/v1/console/catalog/products']['get']['parameters']['query']> & {
+  price?: 'zero' | 'sale' | 'below_cost'
+}
 export type ProductRow = S['ConsoleProductListItemDto'] & CatalogWarehouseStockMeta
 export type Product = S['ConsoleProductDto'] & CatalogWarehouseStockMeta
 export type ProductImage = S['ConsoleProductImageDto']
@@ -65,6 +71,10 @@ export function getProduct(id: string, cache?: RequestCache) {
 
 export function adjustProductPrice(headers: CsrfHeaders, change: S['AdjustUpstreamPriceChange']) {
   return api.POST('/api/v1/console/catalog/products/price', { headers, body: { changes: [change] } })
+}
+
+export function adjustProductPrices(headers: CsrfHeaders, changes: S['AdjustUpstreamPriceChange'][]) {
+  return api.POST('/api/v1/console/catalog/products/price', { headers, body: { changes } })
 }
 
 export function adjustProductStock(headers: CsrfHeaders, change: S['AdjustUpstreamStockChange']) {

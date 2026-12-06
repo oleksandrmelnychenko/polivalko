@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { DNTRADE_FORM_ADDITIONAL_PERMISSIONS, PermissionKeys, type PermissionKey } from '@/shared/auth/permissionKeys'
+import { PermissionKeys, type PermissionKey } from '@/shared/auth/permissionKeys'
 import * as Pages from './lazyConsolePages'
 
 export type ConsoleRoute = {
@@ -67,6 +67,7 @@ export const consoleRoutes: readonly ConsoleRoute[] = [
   { path: '/sales/customers', title: 'Покупці', permissionKey: PermissionKeys.Customers.View, page: Pages.CustomersPage },
   { path: '/sales/customers/accounts/:id', title: 'Кабінет покупця', permissionKey: PermissionKeys.Customers.View, page: Pages.AccountPage },
   { path: '/catalog/products', title: 'Товари', permissionKey: PermissionKeys.Catalog.ViewProducts, page: Pages.ProductsPage },
+  { path: '/catalog/prices', title: 'Коригування цін', permissionKey: PermissionKeys.Catalog.RunImport, page: Pages.PricesPage },
   { path: '/catalog/products/:id', title: 'Товар', permissionKey: PermissionKeys.Catalog.ViewProducts, page: Pages.ProductPage },
   { path: '/catalog/categories', title: 'Категорії', permissionKey: PermissionKeys.Catalog.ManageCategories, page: Pages.CategoriesPage },
   { path: '/catalog/attributes', title: 'Характеристики', permissionKey: PermissionKeys.Catalog.ManageAttributes, page: Pages.AttributesPage },
@@ -92,16 +93,6 @@ export const consoleRoutes: readonly ConsoleRoute[] = [
   { path: '/settings/navkolo', title: 'Навколо', permissionKey: PermissionKeys.Settings.ManageNavkolo, page: Pages.NavkoloSettingsPage },
   { path: '/settings/notifications', title: 'Сповіщення', permissionKey: PermissionKeys.Settings.ManageNotifications, page: Pages.NotificationSettingsPage },
   { path: '/system/integrations', title: 'Інтеграції', permissionKey: PermissionKeys.Integration.ViewStatus, page: Pages.IntegrationPage },
-  { path: '/system/dntrade-archive', title: 'Архів DNTrade', permissionKey: PermissionKeys.DnTradeArchive.View, page: Pages.DnTradeArchivePage },
-  { path: '/system/dntrade-archive/:id', title: 'Архів DNTrade', permissionKey: PermissionKeys.DnTradeArchive.View, page: Pages.DnTradeArchiveDetailPage },
-  {
-    path: '/system/dntrade-work-forms', title: 'Робочі форми', permissionKey: PermissionKeys.DnTradeArchive.Import,
-    requiredPermissions: DNTRADE_FORM_ADDITIONAL_PERMISSIONS, page: Pages.DnTradeWorkFormsPage,
-  },
-  {
-    path: '/system/dntrade-work-forms/:id', title: 'Робоча форма', permissionKey: PermissionKeys.DnTradeArchive.Import,
-    requiredPermissions: DNTRADE_FORM_ADDITIONAL_PERMISSIONS, page: Pages.DnTradeWorkFormPage,
-  },
   { path: '/system/staff', title: 'Працівники', permissionKey: PermissionKeys.Staff.ManageUsers, page: Pages.StaffPage },
   { path: '/system/roles', title: 'Ролі і права', permissionKey: PermissionKeys.Staff.ManageRoles, page: Pages.RolesPage },
   { path: '/system/audit', title: 'Журнал', permissionKey: PermissionKeys.Audit.View, page: Pages.AuditPage },
