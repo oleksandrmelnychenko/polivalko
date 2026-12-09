@@ -1,12 +1,11 @@
 import { DocTable } from './DocumentTable'
 import { FilterBar } from '@/shared/ui/FilterBar'
 import { Paginator } from '@/shared/ui/paginator/Paginator'
-import { Alert, Button, CloseButton, Group, Menu, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Tooltip } from '@mantine/core'
-import { StockOperationRegister } from './StockOperations'
+import { ActionIcon, Alert, Button, CloseButton, Group, Menu, SegmentedControl, Select, Stack, Switch, Table, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconArrowDownLeft, IconArrowsSort, IconBuilding, IconBuildingWarehouse, IconChecklist, IconChevronDown, IconDots, IconFilterOff, IconWallet, IconHistory, IconLink, IconLinkOff, IconPackage, IconPlus, IconSearch, IconListCheck, IconSettings, IconTruckDelivery } from '@tabler/icons-react'
 import type { components } from '@polivalko/shared/api/schema'
 import { ukCompare } from '@polivalko/shared/lib/searchEngine'
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { usePermissions } from '@/features/auth'
 import { PermissionKeys } from '@/shared/auth/permissionKeys'
@@ -17,10 +16,7 @@ import { PartnerDetailLink } from '@/shared/ui/DocumentLink'
 import { PageState } from '@/shared/ui/PageState'
 import { ScreenTabs } from '@/shared/ui/ScreenTabs'
 import { Grid } from './RegisterTable'
-import { StockOpeningForm } from './StockOpeningForm'
 import './warehouse.css'
-import { InventoryReview } from './InventoryReview'
-import { ReferencesModal } from './ReferencesModal'
 import {
   activeSource,
   BulkShopSourceModal,
@@ -35,6 +31,13 @@ import {
   type WarehouseRow,
 } from './WarehouseShop'
 import { useRegister, type Doc, type Page, type Ref } from './api'
+
+const StockOperationRegister = lazy(() =>
+  import('./StockOperations').then((m) => ({ default: m.StockOperationRegister })),
+)
+const InventoryReview = lazy(() => import('./InventoryReview').then((m) => ({ default: m.InventoryReview })))
+const StockOpeningForm = lazy(() => import('./StockOpeningForm').then((m) => ({ default: m.StockOpeningForm })))
+const ReferencesModal = lazy(() => import('./ReferencesModal').then((m) => ({ default: m.ReferencesModal })))
 
 type S = components['schemas']
 const queues = [
@@ -237,10 +240,14 @@ export function InventoryPage() {
       }}
     />
   )
-  return isReview ? (
-    <InventoryReview headerPrefix={viewSwitch} />
-  ) : (
-    <StockOperationRegister kind="recount" headerPrefix={viewSwitch} />
+  return (
+    <Suspense fallback={<PageState kind="loading" />}>
+      {isReview ? (
+        <InventoryReview headerPrefix={viewSwitch} />
+      ) : (
+        <StockOperationRegister kind="recount" headerPrefix={viewSwitch} />
+      )}
+    </Suspense>
   )
 }
 
@@ -362,6 +369,13 @@ export function WarehouseBalances() {
   const hasAnyFilter = Boolean(searchInput.text.trim() || hasFilteringParams || params.get('sort') || groupBySupplier)
   const isEmpty = result.data?.total === 0 && !hasFilteringParams
   const showStoreFilter = (refs.data?.stores.length ?? 0) > 1 || Boolean(storeParam)
+  const storeOptions = useMemo(
+    () =>
+      [...(refs.data?.stores ?? [])]
+        .sort((a, b) => ukCompare(a.title, b.title))
+        .map((s) => ({ value: s.id, label: s.title })),
+    [refs.data?.stores],
+  )
   const hasSetupMenuItems = canInitFromCatalog || canImport || canEdit
   const supplierOptions = useMemo(() => {
     const list = suppliers.data ?? []
@@ -437,12 +451,28 @@ export function WarehouseBalances() {
           </span>
           <small>Доступно <b>{count(r.shopQuantity == null || r.reserved == null ? null : r.shopQuantity - r.reserved)}</b> · резерв <b>{count(r.reserved)}</b></small>
         </Table.Td>
-        <Table.Td className="wh-actions"><Group gap={6}>
+        <Table.Td className="wh-actions"><Group gap={6} wrap="nowrap">
           <Button size="compact-xs" variant="default" leftSection={<IconHistory size={14} />} onClick={() => setHistory(r)}>Рух товару</Button>
           {!activeSource(r) && r.shopQuantity != null && can(PermissionKeys.Catalog.RunImport) &&
             <Button size="compact-xs" variant="default" onClick={() => setSource(r)}>Підключити склад</Button>}
-          {activeSource(r) && can(PermissionKeys.Catalog.RunImport) &&
-            <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconLinkOff size={13} />} onClick={() => setDisconnectRow(r)}>Відв’язати</Button>}
+          {activeSource(r) && can(PermissionKeys.Catalog.RunImport) && (
+            <Menu position="bottom-end" shadow="sm" withinPortal>
+              <Menu.Target>
+                <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`Додаткові дії для ${r.product}`}>
+                  <IconDots size={15} />
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item
+                  color="red"
+                  leftSection={<IconLinkOff size={14} />}
+                  onClick={() => setDisconnectRow(r)}
+                >
+                  Відв’язати від складу
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          )}
         </Group></Table.Td>
       </Table.Tr>
     )
@@ -632,7 +662,7 @@ export function WarehouseBalances() {
               searchable
               filter={smartOptionsFilter}
               w={210}
-              data={[...(refs.data?.stores ?? [])].sort((a, b) => ukCompare(a.title, b.title)).map((s) => ({ value: s.id, label: s.title }))}
+              data={storeOptions}
               value={storeParam}
               onChange={(v) => filter('store', v)}
             />
@@ -738,27 +768,29 @@ export function WarehouseBalances() {
           }}
         />
       )}
-      {referencesOpen && (
-        <ReferencesModal
-          initialTab="stores"
-          close={() => setReferencesOpen(false)}
-          onChanged={() => {
-            refs.reload()
-            result.reload()
-          }}
-        />
-      )}
+      <Suspense fallback={null}>
+        {referencesOpen && (
+          <ReferencesModal
+            initialTab="stores"
+            close={() => setReferencesOpen(false)}
+            onChanged={() => {
+              refs.reload()
+              result.reload()
+            }}
+          />
+        )}
+        {opening && (
+          <StockOpeningForm
+            close={() => setOpening(false)}
+            saved={() => {
+              setOpening(false)
+              result.reload()
+            }}
+          />
+        )}
+      </Suspense>
       {history && <MovementHistory row={result.data?.items.find(r => r.orgId === history.orgId && r.storeId === history.storeId && r.productId === history.productId) ?? history}
         onRefresh={result.reload} close={() => setHistory(null)} />}
-      {opening && (
-        <StockOpeningForm
-          close={() => setOpening(false)}
-          saved={() => {
-            setOpening(false)
-            result.reload()
-          }}
-        />
-      )}
     </Stack>
   )
 }
