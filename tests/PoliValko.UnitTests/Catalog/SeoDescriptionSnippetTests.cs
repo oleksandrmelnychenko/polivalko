@@ -50,11 +50,11 @@ public sealed class SeoDescriptionSnippetTests
     [Fact]
     public void Templated_descriptions_over_158_chars_are_clipped_cleanly_while_shorter_ones_stay_verbatim()
     {
-        const string shortDesc = "Дощувач у магазині Poli Valko: доставка Новою поштою по Україні або самовивіз з магазину.";
+        const string shortDesc = "Дощувач у магазині Poli-Valko: доставка Новою поштою по Україні або самовивіз з магазину.";
         SeoTemplates.GuardDescriptionLength(shortDesc).ShouldBe(shortDesc);
 
         const string longDesc =
-            "Квіти Петунія великоквіткова низькоросла Пікоті Бургунд F1 SeedEra 10 шт у магазині Poli Valko: ціна 39 грн, доставка Новою поштою по Україні або самовивіз з магазину.";
+            "Квіти Петунія великоквіткова низькоросла Пікоті Бургунд F1 SeedEra 10 шт у магазині Poli-Valko: ціна 39 грн, доставка Новою поштою по Україні або самовивіз з магазину.";
         var clipped = SeoTemplates.GuardDescriptionLength(longDesc);
 
         clipped.Length.ShouldBeLessThanOrEqualTo(SeoTemplates.SnippetMaxLength);
@@ -83,5 +83,15 @@ public sealed class SeoDescriptionSnippetTests
         var punctuated = SeoTemplates.DescriptionSnippet(htmlWithParagraphTitle);
 
         punctuated.ShouldBe("Ізотермічна сумка Time Eco TE-311S, 11 л, сіра. Сіра термосумка Time Eco TE-311S підходить для обідів на роботу, поїздок автомобілем і пікніків.");
+    }
+
+    [Fact]
+    public void Templated_titles_with_hyphenated_or_spaced_shop_suffix_get_full_65_char_budget()
+    {
+        const string withHyphen = "Сапка шаблонна Fiskars — купити за 1 249,50 грн | Poli-Valko";
+        const string withSpace = "Сапка шаблонна Fiskars — купити за 1 249,50 грн | Poli Valko";
+
+        SeoTemplates.GuardTitleLength(withHyphen, "Сапка шаблонна").ShouldBe(withHyphen);
+        SeoTemplates.GuardTitleLength(withSpace, "Сапка шаблонна").ShouldBe(withSpace);
     }
 }

@@ -10,7 +10,7 @@ internal static partial class SeoTemplates
 {
     public const string SettingsKey = "seo.templates";
 
-    public const string ShopName = "Poli Valko";
+    public const string ShopName = "Poli-Valko";
 
     private static readonly NumberFormatInfo Ukrainian = new() { NumberGroupSeparator = " ", NumberDecimalSeparator = ",", NumberGroupSizes = [3] };
 
@@ -253,7 +253,7 @@ internal static partial class SeoTemplates
     [GeneratedRegex(@"</(?:h[1-6]|p)\s*>", RegexOptions.IgnoreCase)]
     private static partial Regex SentenceBlockEnd();
 
-    [GeneratedRegex(@"\s*[|—–-]\s*poli\s*valko[\s.!?»""')]*$", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\s*[|—–-]\s*poli[\s-]*valko[\s.!?»""')]*$", RegexOptions.IgnoreCase)]
     private static partial Regex ShopSuffix();
 
     [GeneratedRegex(@"\s*[,:;—–-]\s*купити(?:\s+з\s+доставкою|\s+в\s+україні|\s+в\s+бучі)?\s*$", RegexOptions.IgnoreCase)]
