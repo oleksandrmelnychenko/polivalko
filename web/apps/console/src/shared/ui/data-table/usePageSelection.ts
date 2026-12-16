@@ -1,23 +1,49 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 
 const EMPTY: ReadonlySet<string> = new Set()
 
 type Stored = { scope: string; ids: ReadonlySet<string> }
 
-export function usePageSelection(scope: string, pageIds: readonly string[]) {
-  const [stored, setStored] = useState<Stored>({ scope, ids: EMPTY })
-  const kept = stored.scope === scope ? stored.ids : EMPTY
-  const selected = useMemo(() => {
-    if (kept.size === 0) return kept
-    const onPage = new Set(pageIds)
-    const visible = [...kept].filter((id) => onPage.has(id))
-    return visible.length === kept.size ? kept : new Set(visible)
-  }, [kept, pageIds])
+const persistedByNamespace = new Map<string, Stored>()
 
-  if (stored.scope === scope && selected !== stored.ids) setStored({ scope, ids: selected })
+function normalizeSelectionScope(scope: string): string {
+  if (!scope) return ''
+  const params = new URLSearchParams(scope)
+  params.delete('page')
+  params.delete('pageSize')
+  return params.toString()
+}
 
-  const select = useCallback((ids: ReadonlySet<string>) => setStored({ scope, ids }), [scope])
-  const clear = useCallback(() => setStored({ scope, ids: EMPTY }), [scope])
+export function usePageSelection(scope: string, _pageIds: readonly string[], namespace = 'default') {
+  const normalizedScope = normalizeSelectionScope(scope)
+  const [stored, setStored] = useState<Stored>(() => {
+    const saved = persistedByNamespace.get(namespace)
+    return saved && saved.scope === normalizedScope ? saved : { scope: normalizedScope, ids: EMPTY }
+  })
+
+  if (stored.scope !== normalizedScope) {
+    setStored({ scope: normalizedScope, ids: EMPTY })
+  }
+  const selected = stored.scope === normalizedScope ? stored.ids : EMPTY
+
+  useEffect(() => {
+    persistedByNamespace.set(namespace, stored)
+  }, [namespace, stored])
+
+  const select = useCallback(
+    (ids: ReadonlySet<string>) => {
+      const next = { scope: normalizedScope, ids }
+      setStored(next)
+      persistedByNamespace.set(namespace, next)
+    },
+    [namespace, normalizedScope],
+  )
+
+  const clear = useCallback(() => {
+    const next = { scope: normalizedScope, ids: EMPTY }
+    setStored(next)
+    persistedByNamespace.set(namespace, next)
+  }, [namespace, normalizedScope])
 
   return { selected, select, clear }
 }
