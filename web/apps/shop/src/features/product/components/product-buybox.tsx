@@ -17,8 +17,8 @@ export function ProductBuybox({ product, discount }: { product: ProductDetails; 
     name: product.name,
     slug: product.slug,
     sku: product.sku,
-    supplierSku: product.supplierSku,
-    price: product.price.value,
+    internalCode: product.internalCode,
+    price: product.price.value, byMetre: product.byMetre, oldPrice: product.oldPrice?.value,
     imageUrl: product.images[0]?.url ?? null,
   };
   const priced = hasPrice(product.price);
@@ -32,9 +32,9 @@ export function ProductBuybox({ product, discount }: { product: ProductDetails; 
 
   return (
     <div className="buybox">
-      {(product.supplierSku || product.brand) && (
+      {(product.internalCode || product.brand) && (
         <div className="buybox__meta">
-          {product.supplierSku && <CopySkuTag key={product.supplierSku} sku={product.supplierSku} label="Артикул" />}
+          {product.internalCode && <CopySkuTag key={product.internalCode} sku={product.internalCode} label="Код товару" />}
           {product.brand && (
             <Link href={brandHref(product)} className="product-meta-tag" title={`Усі товари бренду ${product.brand}`}>
               Бренд <strong translate="no">{product.brand}</strong><ChevronRightIcon />
@@ -51,13 +51,13 @@ export function ProductBuybox({ product, discount }: { product: ProductDetails; 
                 <span className="visually-hidden">Попередня ціна </span>
                 <span className="money">{formatMoney(product.oldPrice)}</span>
               </s>
-              <span className="product-discount-chip">−{discount}%</span>
+              <span className="product-discount-chip">Акція −{discount}%</span>
             </p>
           )}
 
           <p className="buybox__price">
             {priced ? (
-              <strong className={discount ? "price-sale" : undefined}><span className="money">{formatMoney(product.price)}</span></strong>
+              <strong className={discount ? "price-sale" : undefined}><span className="money">{formatMoney(product.price)}{product.byMetre && " / м"}</span></strong>
             ) : (
               <strong className="price-ask">{PRICE_ON_REQUEST}</strong>
             )}
@@ -65,6 +65,15 @@ export function ProductBuybox({ product, discount }: { product: ProductDetails; 
         </div>
         <LiveAvailability as="p" productId={product.id} inStock={product.inStock} deliveryNote={product.deliveryNote} className="stock" inClassName="stock--in" outClassName="stock--out" />
         {product.variants.length > 1 && <ProductVariants variants={product.variants} />}
+        {product.bundle && product.bundle.length > 0 && (
+          <section className="bundle-list">
+            <h3>Склад набору</h3>
+            <ul>{product.bundle.map((part, i) => (
+              <li key={i}><span>{part.name}</span><strong>× {part.units}</strong></li>
+            ))}</ul>
+            {product.bundleSavings && <strong>Вигода {formatMoney(product.bundleSavings)}</strong>}
+          </section>
+        )}
         {priced ? <BuyForm product={cartProduct} inStock={buyable} actionsClassName="buybox__actions" aside={tools} /> : tools}
       </div>
     </div>

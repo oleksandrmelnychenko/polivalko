@@ -539,6 +539,10 @@ namespace PoliValko.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_archived");
 
+                    b.Property<bool>("IsBundle")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_bundle");
+
                     b.Property<bool>("IsVisible")
                         .HasColumnType("boolean")
                         .HasColumnName("is_visible");
@@ -810,6 +814,10 @@ namespace PoliValko.Infrastructure.Persistence.Migrations
                         .HasPrecision(12, 2)
                         .HasColumnType("numeric(12,2)")
                         .HasColumnName("old_amount");
+
+                    b.Property<DateOnly?>("SaleUntil")
+                        .HasColumnType("date")
+                        .HasColumnName("sale_until");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone")

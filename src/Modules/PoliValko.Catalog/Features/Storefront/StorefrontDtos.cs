@@ -40,7 +40,7 @@ public sealed record ProductListItemDto(
     string? DeliveryNote = null,
     IReadOnlyList<Guid>? PackIds = null,
     string? InternalCode = null,
-    string? SupplierSku = null);
+    string? SupplierSku = null, bool ByMetre = false);
 
 public sealed record ProductImageDto(string Url, string Alt);
 
@@ -51,6 +51,8 @@ public sealed record ProductVariantDto(
     bool IsCurrent,
     Guid Id,
     string? DeliveryNote = null);
+
+public sealed record BundlePartDto(string Name, int Units);
 
 public sealed record ProductDetailsDto(
     Guid Id,
@@ -72,7 +74,9 @@ public sealed record ProductDetailsDto(
     [property: Description("Адреса сторінки бренду; null, якщо в бренду немає своєї сторінки")] string? BrandSlug = null,
     string? DeliveryNote = null,
     string? InternalCode = null,
-    string? SupplierSku = null);
+    string? SupplierSku = null,
+    bool HasLongDescription = false, bool ByMetre = false,
+    List<BundlePartDto>? Bundle = null, MoneyDto? BundleSavings = null);
 
 public sealed record BrandFacet(string Name, int Count);
 
@@ -138,7 +142,8 @@ public sealed record MerchantFeedItemDto(
     IReadOnlyList<string> CategoryPath,
     IReadOnlyList<string> Images,
     IReadOnlyList<ProductAttributeDto> Attributes,
-    string? DeliveryNote = null);
+    string? DeliveryNote = null,
+    string? InternalCode = null);
 
 public sealed record SitemapDto(IReadOnlyList<SitemapEntryDto> Categories, IReadOnlyList<SitemapEntryDto> Products, IReadOnlyList<SitemapEntryDto> Brands);
 

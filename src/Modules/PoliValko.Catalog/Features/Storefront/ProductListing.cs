@@ -24,7 +24,7 @@ internal static class ProductListing
         bool IsVisible,
         string? ImageUrl,
         DateTimeOffset CreatedAt,
-        ProductIdentifiers Codes);
+        ProductIdentifiers Codes, string? Unit = null);
 
     /// <summary>
     /// «В наявності» на вітрині з урахуванням режиму товару та активних прайсів постачальників.
@@ -32,9 +32,9 @@ internal static class ProductListing
     public static Expression<Func<Product, bool>> PurchasableFor(Guid[] supplierEligibleIds) =>
         p => p.Price.Amount > 0
              && p.Stock.AvailabilityMode != ProductAvailabilityModes.ForceOutOfStock
-             && (p.Stock.AvailabilityMode == ProductAvailabilityModes.ForceInStock
-                 || (p.Stock.Quantity - p.Stock.ReservedQuantity) >= 1
-                 || (p.Stock.AvailabilityMode == ProductAvailabilityModes.Auto && supplierEligibleIds.Contains(p.Id)));
+             && (!p.IsBundle && p.Stock.AvailabilityMode == ProductAvailabilityModes.ForceInStock
+                 || ((p.IsBundle ? StorefrontProduct.BundleStock(p.Id) : p.Stock.Quantity - p.Stock.ReservedQuantity)) >= 1
+                 || (!p.IsBundle && p.Stock.AvailabilityMode == ProductAvailabilityModes.Auto && supplierEligibleIds.Contains(p.Id)));
 
     public static readonly Expression<Func<Product, bool>> Purchasable = PurchasableFor([]);
 
@@ -60,16 +60,19 @@ internal static class ProductListing
             p.DisplayName != null && p.DisplayName.Trim() != "" ? p.DisplayName : p.Name,
             p.Brand,
             p.Price.Amount,
-            p.Price.OldAmount,
-            (p.Stock.Quantity - p.Stock.ReservedQuantity),
-            p.Stock.AvailabilityMode,
+            p.Price.SaleUntil < StorefrontProduct.Today ? null : p.Price.OldAmount,
+            ((p.IsBundle ? StorefrontProduct.BundleStock(p.Id) : p.Stock.Quantity - p.Stock.ReservedQuantity)),
+            p.IsBundle && p.Stock.AvailabilityMode != ProductAvailabilityModes.ForceOutOfStock
+                    ? ProductAvailabilityModes.WarehouseOnly : p.Stock.AvailabilityMode,
             p.IsVisible,
             p.Images.OrderBy(i => i.SortOrder).Select(i => i.Url).FirstOrDefault(),
             p.CreatedAt,
             ProductIdentifiers.Resolve(p.Id, p.NavkoloId, p.SourceCode, p.Sku,
                 p.Attributes.Where(a => a.Name.Trim().ToLower() == "артикул dntrade" && a.Value.Trim() != "")
                     .OrderBy(a => a.SortOrder).ThenBy(a => a.Id)
-                    .Select(a => a.Value).FirstOrDefault())));
+                    .Select(a => a.Value).FirstOrDefault()),
+            p.Attributes.Where(a => a.Name.Trim().ToLower() == "одиниця виміру" || a.Name.Trim().ToLower() == "од. виміру" || a.Name.Trim().ToLower() == "unit")
+                .OrderBy(a => a.SortOrder).ThenBy(a => a.Id).Select(a => a.Value).FirstOrDefault()));
 
     /// <param name="visibleProducts">
     /// The visible catalog the caller already has (<see cref="CatalogVisibility.Products"/>): the pack sizes of a card
@@ -137,7 +140,7 @@ internal static class ProductListing
         sizes.Count,
         sizes.PriceFrom is { } from ? MoneyDto.Hryvnia(from) : null,
         deliveryNote,
-        sizes.PackIds, null, r.Codes.Article);
+        sizes.PackIds, r.Codes.Code, r.Codes.Article, StorefrontProduct.ByMetre(r.Unit));
 
     public static IReadOnlyList<ProductLabelBadgeDto> Badges(IReadOnlyList<ProductLabel> labels) =>
         labels.Select(l => new ProductLabelBadgeDto(l.Name, l.Tone, l.Kind)).ToList();

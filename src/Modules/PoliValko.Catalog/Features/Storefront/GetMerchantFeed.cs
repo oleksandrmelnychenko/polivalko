@@ -32,15 +32,16 @@ internal static class GetMerchantFeed
             {
                 p.Id,
                 p.Slug,
-                p.Sku,
+                p.Sku, p.NavkoloId, p.SourceCode,
                 Name = p.DisplayName ?? p.Name,
                 p.Brand,
                 p.DescriptionHtml,
                 p.CategoryId,
                 p.Price.Amount,
-                p.Price.OldAmount,
-                Quantity = p.Stock.Quantity - p.Stock.ReservedQuantity,
-                p.Stock.AvailabilityMode,
+                OldAmount = p.Price.SaleUntil < StorefrontProduct.Today ? null : p.Price.OldAmount,
+                Quantity = (p.IsBundle ? StorefrontProduct.BundleStock(p.Id) : p.Stock.Quantity - p.Stock.ReservedQuantity),
+                AvailabilityMode = p.IsBundle && p.Stock.AvailabilityMode != ProductAvailabilityModes.ForceOutOfStock
+                    ? ProductAvailabilityModes.WarehouseOnly : p.Stock.AvailabilityMode,
                 p.IsVisible,
                 Images = p.Images.OrderBy(i => i.SortOrder).Select(i => i.Url).ToList(),
                 Attributes = p.Attributes.OrderBy(a => a.SortOrder).Select(a => new ProductAttributeDto(a.Name, a.Value)).ToList(),
@@ -94,7 +95,7 @@ internal static class GetMerchantFeed
                 CachedPath(r.CategoryId),
                 r.Images,
                 r.Attributes,
-                effective.DeliveryNote);
+                effective.DeliveryNote, ProductIdentifiers.Resolve(r.Id, r.NavkoloId, r.SourceCode, r.Sku, null).Code ?? r.Id.ToString());
         }).ToList());
     }
 

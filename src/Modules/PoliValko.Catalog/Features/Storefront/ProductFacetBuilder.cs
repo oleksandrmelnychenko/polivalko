@@ -1,3 +1,4 @@
+using PoliValko.Catalog.Contracts;
 using Microsoft.EntityFrameworkCore;
 using PoliValko.Catalog.Domain;
 using PoliValko.Infrastructure.Persistence;
@@ -46,9 +47,10 @@ internal static class ProductFacetBuilder
                 p.CategoryId,
                 p.Brand,
                 p.Price.Amount,
-                p.Price.OldAmount,
-                p.Stock.Quantity - p.Stock.ReservedQuantity,
-                p.Stock.AvailabilityMode,
+                p.Price.SaleUntil < StorefrontProduct.Today ? null : p.Price.OldAmount,
+                (p.IsBundle ? StorefrontProduct.BundleStock(p.Id) : p.Stock.Quantity - p.Stock.ReservedQuantity),
+                p.IsBundle && p.Stock.AvailabilityMode != ProductAvailabilityModes.ForceOutOfStock
+                    ? ProductAvailabilityModes.WarehouseOnly : p.Stock.AvailabilityMode,
                 p.VariantGroup,
                 p.VariantLabel))
             .ToListAsync(ct);
