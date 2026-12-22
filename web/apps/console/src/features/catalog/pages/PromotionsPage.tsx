@@ -15,14 +15,14 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core'
-import { useDebouncedValue } from '@mantine/hooks'
+import { useDebouncedValue, useMediaQuery } from '@mantine/hooks'
 import {
   IconCheck,
   IconEyeOff,
   IconPercentage,
   IconRotate2,
   IconSearch,
-  IconSparkles,
+  IconAdjustmentsHorizontal,
   IconX,
 } from '@tabler/icons-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -52,17 +52,18 @@ import { CategoryTreePicker } from '../components/CategoryTreePicker'
 import { productHref } from '../lib/productFilters'
 import './promotions-page.css'
 
-const moneyFmt = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+const moneyFmt = new Intl.NumberFormat('uk-UA', { minimumFractionDigits: 0, maximumFractionDigits: 2 })
 const fmtMoney = (v: number | null | undefined) => (v == null ? '—' : `${moneyFmt.format(v)} ₴`)
 
 const MODE_OPTIONS: { value: PromotionsMode; label: string }[] = [
-  { value: 'hybrid', label: 'Вибране + усі зі знижкою' },
-  { value: 'curated_only', label: 'Тільки вибране вручну' },
-  { value: 'auto_only', label: 'Автоматично зі знижкою' },
+  { value: 'hybrid', label: 'Вибрані й усі зі знижкою' },
+  { value: 'curated_only', label: 'Лише вибрані' },
+  { value: 'auto_only', label: 'Усі зі знижкою' },
 ]
 
 export function PromotionsPage() {
   const { can } = usePermissions()
+  const compact = useMediaQuery('(max-width: 48em)')
   const canEditRules = can(PermissionKeys.Catalog.EditProducts)
   const canAdjustPrices = can(PermissionKeys.Catalog.RunImport)
 
@@ -107,7 +108,7 @@ export function PromotionsPage() {
   const [rulesModalOpen, setRulesModalOpen] = useState(false)
   const [discountModalOpen, setDiscountModalOpen] = useState(false)
   const [discountTargetSelectedOnly, setDiscountTargetSelectedOnly] = useState(false)
-  const [revertModalOpen, setRevertModalOpen] = useState(false)
+  const [revertScope, setRevertScope] = useState<'selected' | 'groups' | 'all' | null>(null)
   const [reverting, setReverting] = useState(false)
 
   useEffect(() => {
@@ -158,6 +159,13 @@ export function PromotionsPage() {
     setDirty(true)
   }
 
+  function closeRules() {
+    if (saving) return
+    setDraft(overview?.settings ?? null)
+    setDirty(false)
+    setRulesModalOpen(false)
+  }
+
   async function handleSaveRules() {
     if (!draft) return
     setSaving(true)
@@ -176,24 +184,26 @@ export function PromotionsPage() {
     }
   }
 
-  async function handleRevert(allDiscounted: boolean) {
-    if (!draft) return
+  const rules = overview?.settings
+  const hasGroups = rules && rules.mode !== 'auto_only' && (rules.categories.length > 0 || rules.productIds.length > 0)
+
+  async function handleRevert() {
+    if (!rules || !revertScope || reverting) return
+    const request = revertScope === 'selected'
+      ? { productIds: Array.from(selectedIds) }
+      : revertScope === 'groups'
+        ? { categories: rules.categories, productIds: rules.productIds, excludedProductIds: rules.excludedProductIds }
+        : { allDiscounted: true }
     setReverting(true)
     try {
-      const res = await withCsrf((headers) =>
-        revertBulkDiscount(headers, {
-          categories: allDiscounted ? undefined : draft.categories,
-          productIds: allDiscounted ? undefined : draft.productIds,
-          excludedProductIds: allDiscounted ? undefined : draft.excludedProductIds,
-          allDiscounted,
-        }),
-      )
+      const res = await withCsrf((headers) => revertBulkDiscount(headers, request))
       if (res.error || !res.data) {
         notifyError(problemMessage(res.error, 'Не вдалося скасувати знижки'))
         return
       }
       notifySuccess(`Скасовано знижки для ${res.data.reverted} товарів`)
-      setRevertModalOpen(false)
+      setRevertScope(null)
+      setSelectedIds(new Set())
       await loadOverview()
     } finally {
       setReverting(false)
@@ -225,28 +235,6 @@ export function PromotionsPage() {
     })
   }
 
-  async function handleRevertSelected() {
-    if (selectedIds.size === 0) return
-    setReverting(true)
-    try {
-      const res = await withCsrf((headers) =>
-        revertBulkDiscount(headers, {
-          productIds: Array.from(selectedIds),
-          allDiscounted: false,
-        }),
-      )
-      if (res.error || !res.data) {
-        notifyError(problemMessage(res.error, 'Не вдалося скасувати знижки'))
-        return
-      }
-      notifySuccess(`Скасовано знижки для ${res.data.reverted} вибраних товарів`)
-      setSelectedIds(new Set())
-      await loadOverview()
-    } finally {
-      setReverting(false)
-    }
-  }
-
   function excludeSelectedFromPromotions() {
     if (!draft || selectedIds.size === 0) return
     const idsToExclude = Array.from(selectedIds)
@@ -269,53 +257,62 @@ export function PromotionsPage() {
       excludedProductIds: Array.from(new Set([...p.excludedProductIds, ...idsToExclude])),
     }))
     setSelectedIds(new Set())
+    setRulesModalOpen(true)
   }
 
   const totalPages = overview ? Math.max(1, Math.ceil(overview.totalItems / overview.pageSize)) : 1
 
+  const actions = (
+    <Group className="promo-header-actions" gap={6} wrap="wrap">
+      {canEditRules ? (
+        <Button
+          variant="default"
+          title="Вибрати товари для розділу акцій на сайті"
+          aria-label="Товари в акціях"
+          leftSection={<IconAdjustmentsHorizontal size={16} />}
+          onClick={() => setRulesModalOpen(true)}
+        >
+          {compact ? 'Товари' : 'Товари в акціях'}
+          {!compact && hasGroups
+            ? ` (${rules.categories.length + rules.productIds.length})`
+            : ''}
+        </Button>
+      ) : null}
+      {canAdjustPrices ? (
+        <>
+          <Button
+            disabled={!rules || loading}
+            aria-label="Нова знижка"
+            title="Розрахувати знижку для груп і товарів"
+            leftSection={<IconPercentage size={16} />}
+            onClick={() => {
+              setDiscountTargetSelectedOnly(false)
+              setDiscountModalOpen(true)
+            }}
+          >
+            Нова знижка
+          </Button>
+          <Button
+            variant="default"
+            aria-label="Скасувати знижки"
+            title="Скасувати знижки"
+            leftSection={<IconRotate2 size={16} />}
+            disabled={!rules || loading}
+            onClick={() => setRevertScope(hasGroups ? 'groups' : 'all')}
+          >
+            {compact ? 'Скасувати' : 'Скасувати знижки'}
+          </Button>
+        </>
+      ) : null}
+    </Group>
+  )
+
   return (
     <>
-      <PageHeader
-        title="Акції"
-        actions={
-          <Group gap="xs" wrap="wrap">
-            {canEditRules ? (
-              <Button
-                variant="default"
-                leftSection={<IconSparkles size={15} />}
-                onClick={() => setRulesModalOpen(true)}
-              >
-                Налаштувати вибірку
-                {draft && (draft.categories.length > 0 || draft.productIds.length > 0)
-                  ? ` (${draft.categories.length + draft.productIds.length})`
-                  : ''}
-              </Button>
-            ) : null}
-            {canAdjustPrices ? (
-              <>
-                <Button
-                  leftSection={<IconPercentage size={15} />}
-                  onClick={() => {
-                    setDiscountTargetSelectedOnly(false)
-                    setDiscountModalOpen(true)
-                  }}
-                >
-                  Знижка на групу
-                </Button>
-                <Button
-                  variant="default"
-                  leftSection={<IconRotate2 size={14} />}
-                  onClick={() => setRevertModalOpen(true)}
-                >
-                  Скасувати знижки
-                </Button>
-              </>
-            ) : null}
-          </Group>
-        }
-      />
+      <PageHeader title="Акції" actions={compact ? null : actions} />
 
       <div className="promo-page">
+        {compact && (canEditRules || canAdjustPrices) && actions}
         {error ? (
           <Alert color="red" variant="light" title="Помилка">
             {error}
@@ -330,7 +327,8 @@ export function PromotionsPage() {
                 className="promo-toolbar-search"
                 size="xs"
                 radius="xl"
-                placeholder="Пошук у списку акцій…"
+                aria-label="Пошук у списку акцій"
+                placeholder={compact ? 'Пошук' : 'Назва або артикул'}
                 leftSection={<IconSearch size={14} />}
                 rightSection={search ? <CloseButton size="xs" onClick={() => setSearch('')} /> : null}
                 value={search}
@@ -345,7 +343,9 @@ export function PromotionsPage() {
                   radius="xl"
                   searchable
                   clearable
-                  placeholder="Усі групи зі знижкою"
+                  placeholder="Усі групи"
+                  aria-label="Група товарів"
+                  className="promo-category-filter"
                   value={categoryFilter}
                   data={(overview?.categories ?? []).map((c) => ({
                     value: c.id,
@@ -355,11 +355,11 @@ export function PromotionsPage() {
                     setCategoryFilter(val)
                     setPage(1)
                   }}
-                  style={{ width: 220, maxWidth: '100%' }}
                 />
               ) : null}
               <SegmentedControl
                 size="xs"
+                className="promo-filter"
                 value={filter}
                 data={[
                   { value: 'all', label: `Усі (${overview?.stats.totalOnSale ?? 0})` },
@@ -372,18 +372,6 @@ export function PromotionsPage() {
                 }}
               />
             </div>
-            <Paginator
-              page={page}
-              pageSize={pageSize}
-              totalPages={totalPages}
-              isLoading={loading}
-              onPageChange={setPage}
-              onPageSizeChange={(next) => {
-                setPageSize(next)
-                setPage(1)
-              }}
-              onRefresh={() => void loadOverview()}
-            />
           </div>
 
           {selectedIds.size > 0 ? (
@@ -401,14 +389,14 @@ export function PromotionsPage() {
                       setDiscountModalOpen(true)
                     }}
                   >
-                    Знижка на вибрані
+                    Знижка
                   </Button>
                   <Button
                     size="compact-xs"
                     variant="default"
                     leftSection={<IconRotate2 size={13} />}
                     loading={reverting}
-                    onClick={() => void handleRevertSelected()}
+                    onClick={() => setRevertScope('selected')}
                   >
                     Скасувати знижку
                   </Button>
@@ -422,22 +410,34 @@ export function PromotionsPage() {
                   leftSection={<IconEyeOff size={13} />}
                   onClick={excludeSelectedFromPromotions}
                 >
-                  Виключити з Акцій
+                  Виключити
                 </Button>
               ) : null}
-              <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setSelectedIds(new Set())}>
-                Зняти вибір
-              </Button>
+              <ActionIcon size="sm" variant="subtle" color="gray" title="Зняти вибір" aria-label="Зняти вибір" onClick={() => setSelectedIds(new Set())}>
+                <IconX size={15} />
+              </ActionIcon>
             </div>
           ) : null}
 
           {loading && !overview ? (
             <PageState kind="loading" />
           ) : overview && overview.items.length === 0 ? (
-            <div style={{ padding: '28px 16px', textAlign: 'center' }}>
+            <div className="promo-empty">
               <Text size="sm" c="dimmed">
-                У розділі «Акції» зараз немає товарів. Додайте групу/підгрупу чи окремі позиції вище або задайте знижку на групу.
+                {search || categoryFilter || filter !== 'all'
+                  ? 'За цими фільтрами товарів немає.'
+                  : 'В акціях поки немає товарів.'}
               </Text>
+              {search || categoryFilter || filter !== 'all' ? (
+                <Button variant="default" size="xs" onClick={() => {
+                  setSearch('')
+                  setCategoryFilter(null)
+                  setFilter('all')
+                  setPage(1)
+                }}>Скинути фільтри</Button>
+              ) : canEditRules && rules ? (
+                <Button variant="default" size="xs" onClick={() => setRulesModalOpen(true)}>Вибрати товари</Button>
+              ) : null}
             </div>
           ) : (
             <div className="promo-table-scroll">
@@ -454,14 +454,11 @@ export function PromotionsPage() {
                       />
                     </Table.Th>
                     <Table.Th>Товар</Table.Th>
-                    <Table.Th>Категорія</Table.Th>
-                    <Table.Th style={{ textAlign: 'right' }}>Закупка</Table.Th>
-                    <Table.Th style={{ textAlign: 'right' }}>Стара</Table.Th>
+                    <Table.Th style={{ textAlign: 'right' }}>Закупівля</Table.Th>
                     <Table.Th style={{ textAlign: 'right' }}>Ціна</Table.Th>
                     <Table.Th style={{ textAlign: 'right' }}>Знижка</Table.Th>
                     <Table.Th style={{ textAlign: 'right' }}>Націнка / Маржа</Table.Th>
                     <Table.Th>Діє до</Table.Th>
-                    <Table.Th>Джерело</Table.Th>
                     <Table.Th style={{ width: 40 }} />
                   </Table.Tr>
                 </Table.Thead>
@@ -482,17 +479,16 @@ export function PromotionsPage() {
                       </Table.Td>
                       <Table.Td>
                         <div className="promo-prod-name">
-                          <Link to={productHref(item.id)}>{item.name}</Link>
+                          <Link title={item.name} to={productHref(item.id)}>{item.name}</Link>
                         </div>
-                        <div className="promo-prod-sub">{item.sku}</div>
+                        <div className="promo-prod-sub">{item.sku}{item.categoryName ? ` · ${item.categoryName}` : ''}</div>
                       </Table.Td>
-                      <Table.Td>{item.categoryName ?? '—'}</Table.Td>
-                      <Table.Td className="promo-num">{fmtMoney(item.lastPurchasePrice)}</Table.Td>
-                      <Table.Td className="promo-num">{fmtMoney(item.oldPrice)}</Table.Td>
-                      <Table.Td className="promo-num">
+                      <Table.Td className="promo-num" data-label="Закупівля">{fmtMoney(item.lastPurchasePrice)}</Table.Td>
+                      <Table.Td className="promo-num promo-price" data-label="Ціна">
                         <strong>{fmtMoney(item.price)}</strong>
+                        {item.oldPrice != null && <s className="promo-prod-sub">{fmtMoney(item.oldPrice)}</s>}
                       </Table.Td>
-                      <Table.Td className="promo-num">
+                      <Table.Td className="promo-num" data-label="Знижка">
                         {item.discountPct != null ? (
                           <Badge size="xs" variant="light" color="green">
                             −{item.discountPct}%
@@ -503,25 +499,20 @@ export function PromotionsPage() {
                           </Badge>
                         )}
                       </Table.Td>
-                      <Table.Td className="promo-num">
+                      <Table.Td className="promo-num" data-label="Націнка / Маржа">
                         {item.markupPct != null && item.marginPct != null
                           ? `${item.markupPct}% / ${item.marginPct}%`
                           : '—'}
                       </Table.Td>
-                      <Table.Td className="promo-num">{item.saleUntil ?? '—'}</Table.Td>
-                      <Table.Td>
-                        <Badge
-                          size="xs"
-                          variant="default"
-                        >
-                          {item.source === 'category' ? 'Група' : item.source === 'product' ? 'Товар' : 'Авто'}
-                        </Badge>
+                      <Table.Td className="promo-period" data-label="Діє до">
+                        {item.saleUntil?.split('-').reverse().join('.') ?? '—'}
+                        <span className="promo-prod-sub">{item.source === 'category' ? 'Група' : item.source === 'product' ? 'Товар' : 'Авто'}</span>
                       </Table.Td>
-                      <Table.Td>
+                      <Table.Td className="promo-row-action">
                         {canEditRules ? (
                           <Tooltip label="Виключити цей товар із розділу «Акції»">
                             <ActionIcon
-                              size="xs"
+                              size="sm"
                               variant="subtle"
                               color="gray"
                               aria-label="Виключити з акцій"
@@ -543,6 +534,7 @@ export function PromotionsPage() {
                                     ? p.excludedProductIds
                                     : [...p.excludedProductIds, item.id],
                                 }))
+                                setRulesModalOpen(true)
                               }}
                             >
                               <IconEyeOff size={14} />
@@ -579,31 +571,33 @@ export function PromotionsPage() {
       {/* Rules configuration modal */}
       <AppModal
         opened={rulesModalOpen}
-        onClose={() => setRulesModalOpen(false)}
-        size="90vw"
-        className="promo-wide-modal"
+        onClose={closeRules}
+        size="min(94vw, 1000px)"
+        className="promo-wide-modal promo-rules-modal"
         title={
           <Group gap={8}>
-            <IconSparkles size={18} stroke={1.8} />
-            <span>Що показувати у розділі «Акції» (/sale) на сайті</span>
+            <IconAdjustmentsHorizontal size={18} stroke={1.8} />
+            <span>Товари в акціях</span>
           </Group>
         }
       >
         {draft ? (
           <Stack gap="sm">
             <div className="promo-rules-top">
-              <SegmentedControl
+              <Select
                 size="xs"
+                aria-label="Що відображати на сайті"
+                allowDeselect={false}
                 disabled={!canEditRules}
                 value={draft.mode}
                 data={MODE_OPTIONS}
-                onChange={(v) => patchDraft((p) => ({ ...p, mode: v as PromotionsMode }))}
+                onChange={(v) => { if (v) patchDraft((p) => ({ ...p, mode: v as PromotionsMode })) }}
               />
               <Switch
                 size="xs"
                 disabled={!canEditRules || draft.mode === 'auto_only'}
-                label="Лише товари зі знижкою"
-                checked={draft.requireDiscount}
+                label="Лише зі знижкою"
+                checked={draft.mode === 'auto_only' || draft.requireDiscount}
                 onChange={(e) => {
                   const nextChecked = e.currentTarget.checked
                   patchDraft((p) => ({ ...p, requireDiscount: nextChecked }))
@@ -635,7 +629,7 @@ export function PromotionsPage() {
                     searchable
                     disabled={!canEditRules}
                     label="Окремі позиції"
-                    placeholder="Введіть назву або артикул (від 2 символів)…"
+                    placeholder="Код, назва або артикул"
                     searchValue={prodQuery}
                     onSearchChange={setProdQuery}
                     value={null}
@@ -741,7 +735,7 @@ export function PromotionsPage() {
             ) : null}
 
             <AppModalFooter>
-              <Button variant="default" size="xs" onClick={() => setRulesModalOpen(false)} disabled={saving}>
+              <Button variant="default" size="xs" onClick={closeRules} disabled={saving}>
                 Закрити
               </Button>
               <Button
@@ -763,9 +757,9 @@ export function PromotionsPage() {
         opened={discountModalOpen}
         onClose={() => setDiscountModalOpen(false)}
         categories={categories}
-        initialCategories={discountTargetSelectedOnly ? [] : (draft?.categories ?? [])}
-        initialProductIds={discountTargetSelectedOnly ? Array.from(selectedIds) : (draft?.productIds ?? [])}
-        initialExcludedProductIds={discountTargetSelectedOnly ? [] : (draft?.excludedProductIds ?? [])}
+        initialCategories={!discountTargetSelectedOnly && hasGroups ? rules.categories : []}
+        initialProductIds={discountTargetSelectedOnly ? Array.from(selectedIds) : hasGroups ? rules.productIds : []}
+        initialExcludedProductIds={discountTargetSelectedOnly ? [] : (rules?.excludedProductIds ?? [])}
         onApplied={() => {
           setSelectedIds(new Set())
           void loadOverview()
@@ -773,26 +767,46 @@ export function PromotionsPage() {
       />
 
       <AppModal
-        opened={revertModalOpen}
-        onClose={() => setRevertModalOpen(false)}
-        size="sm"
-        title="Скасувати акційні знижки"
+        opened={revertScope !== null}
+        onClose={() => { if (!reverting) setRevertScope(null) }}
+        size="md"
+        title="Скасувати знижки"
       >
         <Stack gap="sm">
+          {revertScope === 'selected' ? (
+            <Text size="sm">Вибрано товарів — {selectedIds.size}.</Text>
+          ) : hasGroups ? (
+            <SegmentedControl
+              size="xs"
+              disabled={reverting}
+              value={revertScope ?? 'groups'}
+              data={[
+                { value: 'groups', label: 'За правилами' },
+                { value: 'all', label: 'Увесь каталог' },
+              ]}
+              onChange={(value) => setRevertScope(value === 'groups' ? 'groups' : 'all')}
+            />
+          ) : null}
           <Text size="sm">
-            Повернемо поточну ціну до значення «Стара ціна» (перекресленої) та приберемо позначку акції.
+            Для товарів із чинною знижкою повернемо перекреслену ціну та приберемо позначку акції.
           </Text>
+          {revertScope === 'all' ? (
+            <Alert color="red" variant="light">
+              Зміняться ціни в усьому каталозі, включно з прихованими товарами й товарами поза розділом «Акції».
+              Фільтри таблиці не діють.
+            </Alert>
+          ) : revertScope === 'groups' && rules ? (
+            <Text size="sm">
+              Групи та підгрупи — {rules.categories.length}, окремі товари — {rules.productIds.length}.
+              Винятки збережуть свої ціни.
+            </Text>
+          ) : null}
           <AppModalFooter>
-            <Button variant="default" size="xs" onClick={() => setRevertModalOpen(false)} disabled={reverting}>
-              Скасувати
+            <Button variant="default" size="xs" onClick={() => setRevertScope(null)} disabled={reverting}>
+              Закрити
             </Button>
-            {draft && (draft.categories.length > 0 || draft.productIds.length > 0) ? (
-              <Button size="xs" variant="light" color="orange" loading={reverting} onClick={() => void handleRevert(false)}>
-                Лише вибрані групи/товари
-              </Button>
-            ) : null}
-            <Button size="xs" color="red" loading={reverting} onClick={() => void handleRevert(true)}>
-              Усі акційні товари
+            <Button size="xs" color="red" loading={reverting} onClick={() => void handleRevert()}>
+              {revertScope === 'all' ? 'Повернути всі ціни' : 'Підтвердити скасування'}
             </Button>
           </AppModalFooter>
         </Stack>
